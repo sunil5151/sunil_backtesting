@@ -86,15 +86,15 @@ def check_entry_gates(
         return False, "Analyze mode not ON"
     if free_ram_mb is not None and free_ram_mb < float(cfg.block_free_mb):
         return False, f"Free RAM {free_ram_mb:.0f} MB < {cfg.block_free_mb} MB"
+    if any(p.get("symbol") == symbol for p in open_positions):
+        return False, f"Already open in {symbol}"
+    if symbol in traded_symbols_today:
+        return False, f"Already traded {symbol} today"
     if len(open_positions) >= int(cfg.max_open_positions):
         return False, f"Max open positions ({cfg.max_open_positions}) reached"
     sec_count = sum(1 for p in open_positions if p.get("sector") == sector)
     if sec_count >= int(cfg.max_positions_per_sector):
         return False, f"Sector cap ({cfg.max_positions_per_sector} in {sector}) reached"
-    if any(p.get("symbol") == symbol for p in open_positions):
-        return False, f"Already open in {symbol}"
-    if symbol in traded_symbols_today:
-        return False, f"Already traded {symbol} today"
     if today_summary["trades_taken"] >= int(cfg.max_trades_per_day):
         return False, f"Max trades/day ({cfg.max_trades_per_day}) reached"
     if today_summary["loss_limit_hit"]:

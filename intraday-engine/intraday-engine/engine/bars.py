@@ -5,6 +5,7 @@ import math
 import time
 import traceback
 
+import pandas as pd
 from openalgo import ta
 
 from core.data_router import fetch_backtest_data
@@ -49,6 +50,14 @@ class Context:
     traded_today: bool = False
     _held_symbols: set = field(default_factory=set)
     rejected: dict | None = None
+    atr_5m: float = 0.0
+    raw_regime: str = ""
+    adx_14: float | None = None
+    sector_rs_pct: float | None = None
+    open_positions_count: int = 0
+    max_open_positions: int = 3
+    available_capital: float = 50000.0
+    bar_index: int | None = None
 
     def has_position(self, symbol: str) -> bool:
         return symbol in self._held_symbols
@@ -366,8 +375,38 @@ def _fallback_vwap(today_bars):
     return float((tp * vol).sum() / total_v)
 
 
-def prepare_bar_metrics(df_all, boundary_dt, baseline_sessions=5):
-    """Pure: slice last 5 sessions + today up to boundary_dt and compute VWAP, slot vol avg, RVOL."""
+def _compute_wilder_atr(df, period: int = 14) -> float:
+    """Compute Wilder ATR(period) strictly from closed 5m bars."""
+    if df is None or len(df) == 0:
+        return 0.0
+    highs = pd.to_numeric(df["high"], errors="coerce")
+    lows = pd.to_numeric(df["low"], errors="coerce")
+    closes = pd.to_numeric(df["close"], errors="coerce")
+    prev_close = closes.shift(1)
+    tr = pd.concat(
+        [
+            (highs - lows).abs(),
+            (highs - prev_close).abs(),
+            (lows - prev_close).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+    atr_series = tr.ewm(alpha=1.0 / max(1, int(period)), adjust=False, min_periods=1).mean()
+    val = float(atr_series.iloc[-1])
+    if math.isnan(val) or math.isinf(val) or val <= 0.0:
+        return 0.0
+    return round(val, 4)
+
+
+def compute_session_bar_index(boundary_dt: datetime, market_open, rescan_minutes: int = 5) -> int:
+    """Return deterministic 0-based session bar index for a closed 5m boundary."""
+    open_dt = datetime.combine(boundary_dt.date(), market_open, tzinfo=boundary_dt.tzinfo)
+    step_s = max(60, int(rescan_minutes) * 60)
+    return max(0, int((boundary_dt - open_dt).total_seconds() // step_s) - 1)
+
+
+def prepare_bar_metrics(df_all, boundary_dt, baseline_sessions=15, atr_period=14):
+    """Pure: slice last 10-20 sessions + today up to boundary_dt and compute VWAP, median slot vol, RVOL, 5m ATR."""
     if df_all is None or len(df_all) == 0:
         return None
     df = df_all[df_all.index < boundary_dt]
@@ -401,7 +440,7 @@ def prepare_bar_metrics(df_all, boundary_dt, baseline_sessions=5):
     slot_time = today_bars.index[-1].time()
     prior_bars = df[[d in set(prior_dates) for d in df.index.date]]
     slot_rows = prior_bars[prior_bars.index.time == slot_time]
-    slot_vol_avg = float(slot_rows["volume"].mean()) if len(slot_rows) > 0 else 0.0
+    slot_vol_avg = float(slot_rows["volume"].median()) if len(slot_rows) > 0 else 0.0
 
     today_cum_vol = float(today_bars["volume"].sum())
     prior_cums = []
@@ -410,12 +449,14 @@ def prepare_bar_metrics(df_all, boundary_dt, baseline_sessions=5):
         c = float(d_bars["volume"].sum())
         if c > 0:
             prior_cums.append(c)
-    avg_prior_cum = (sum(prior_cums) / len(prior_cums)) if prior_cums else 0.0
+    avg_prior_cum = float( prior_cums[len(prior_cums)//2] if len(prior_cums) == 1 else (sum(prior_cums) / len(prior_cums)) ) if prior_cums else 0.0
     rvol = (today_cum_vol / avg_prior_cum) if avg_prior_cum > 0 else 0.0
+    atr_5m = _compute_wilder_atr(bars_5s, period=atr_period)
 
     return {
         "bars": bars_5s,
         "vwap": round(vwap_val, 2),
+        "atr_5m": atr_5m,
         "slot_volume_avg": round(slot_vol_avg, 1),
         "rvol": round(rvol, 2),
         "day_open": float(today_bars["open"].iloc[0]),
@@ -441,9 +482,10 @@ def _normalize_ist(df):
 def fetch_armed_bars(link, cfg, symbol, boundary_dt, wait_retry_s=5.0):
     """Fetch 5m history for one armed symbol with 1 retry after 5s if the bar is missing."""
     expected_bar_ts = boundary_dt - timedelta(minutes=cfg.rescan_minutes)
-    start = (boundary_dt.date() - timedelta(days=12)).isoformat()
+    start = (boundary_dt.date() - timedelta(days=30)).isoformat()
     end = boundary_dt.date().isoformat()
-    baseline_sessions = int(cfg.strategy_params.get("vol_baseline_sessions", 5))
+    baseline_sessions = int(cfg.strategy_params.get("vol_baseline_sessions", 15))
+    atr_period = int(cfg.strategy_params.get("atr_length", 14))
 
     for attempt in range(2):
         try:
@@ -451,7 +493,10 @@ def fetch_armed_bars(link, cfg, symbol, boundary_dt, wait_retry_s=5.0):
         except Exception:
             raw = None
         df = _normalize_ist(raw)
-        metrics = prepare_bar_metrics(df, boundary_dt, baseline_sessions=baseline_sessions) if df is not None else None
+        metrics = (
+            prepare_bar_metrics(df, boundary_dt, baseline_sessions=baseline_sessions, atr_period=atr_period)
+            if df is not None else None
+        )
         if metrics is not None and metrics["last_bar_open_ts"] >= expected_bar_ts and metrics["bar_volume"] > 0:
             return metrics, ""
         if attempt == 0:

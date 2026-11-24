@@ -1,5 +1,6 @@
 .env
 config.yaml
 data/engine.db*
+data/quant_context/
 logs/*.log*
 __pycache__/

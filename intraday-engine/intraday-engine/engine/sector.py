@@ -37,17 +37,11 @@ def rank_sectors(kept_levels, last_prices, nifty_pct, cfg):
     for i, item in enumerate(ranked, 1):
         item["rank"] = i
 
-    strong_count = 0
+    rs_thresh = float(getattr(cfg, "rs_threshold_pct", 0.25))
     for item in ranked:
-        if item["rs_pct"] > cfg.rs_threshold_pct and strong_count < cfg.sector_top_n:
+        if item["rs_pct"] >= rs_thresh:
             item["mark"] = "STRONG"
-            strong_count += 1
-
-    weak_count = 0
-    for item in reversed(ranked):
-        if item["rs_pct"] < -cfg.rs_threshold_pct and weak_count < cfg.sector_top_n:
-            if item["mark"] == "":
-                item["mark"] = "WEAK"
-                weak_count += 1
+        elif item["rs_pct"] <= -rs_thresh:
+            item["mark"] = "WEAK"
 
     return ranked

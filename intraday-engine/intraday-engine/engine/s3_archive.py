@@ -7,7 +7,7 @@ Strict anti-spam rule:
 - ONE activity log per date folder: scans/<YYYY-MM-DD>/ACTIVITY.json
 Never creates separate files per stock or per second, and removes local scan JSON once S3 upload succeeds.
 """
-from datetime import datetime, timezone
+from datetime import datetime, time as dtime, timezone
 import hashlib
 import hmac
 import json
@@ -209,6 +209,16 @@ def _local_dir(cfg, day: str) -> Path:
     return d
 
 
+def _parse_hhmm_opt(bar_time: str) -> dtime | None:
+    if not bar_time or ":" not in str(bar_time):
+        return None
+    try:
+        hh, mm = str(bar_time).strip().split(":")[:2]
+        return dtime(int(hh), int(mm))
+    except Exception:
+        return None
+
+
 def build_all_stocks_rows(
     day_levels: dict,
     prices: dict,
@@ -217,19 +227,38 @@ def build_all_stocks_rows(
     armed_syms: list,
     signals_section: list | None = None,
     bar_time: str = "",
+    cfg=None,
+    open_symbols=None,
+    traded_symbols=None,
 ):
-    """Classify every kept stock in this candle so the consolidated file explains all 72."""
+    """Classify every kept stock in this candle so the consolidated file explains all kept stocks."""
     sec_map = {s["sector"]: s for s in (sectors or [])}
     short_map = {x["symbol"]: x for x in (scanner.get("shortlist") or [])}
     sig_by_sym = {s["symbol"]: s for s in (signals_section or []) if s.get("symbol")}
     armed_set = set(armed_syms or [])
+    open_set = set(open_symbols or ())
+    traded_set = set(traded_symbols or ())
     side = scanner.get("side")
     want_mark = "STRONG" if side == "LONG" else ("WEAK" if side == "SHORT" else None)
+
+    shortlist_size = int(getattr(cfg, "shortlist_size", 15))
+    prox_max = float(getattr(cfg, "proximity_max_atr", 0.5))
+    arm_buf = float(getattr(cfg, "arm_buffer_pct", 0.0003))
+    no_before = getattr(cfg, "no_entry_before", None)
+    no_after = getattr(cfg, "no_new_entries_after", None)
+    bar_t = _parse_hhmm_opt(bar_time)
+    outside_window = bool(
+        bar_t is not None and ((no_before and bar_t < no_before) or (no_after and bar_t > no_after))
+    )
 
     rows = []
     counts = {
         "prefilter_kept": len(day_levels),
+        "shortlist_size": shortlist_size,
         "no_price": 0,
+        "already_open": 0,
+        "traded_today": 0,
+        "outside_window": 0,
         "sector_filtered": 0,
         "far_from_level": 0,
         "near_level": 0,
@@ -250,23 +279,23 @@ def build_all_stocks_rows(
         if side == "SHORT":
             min_cond = (
                 f"SHORT Arm & Entry ke liye: (1) Sector WEAK ho (RS <= -0.25%), "
-                f"(2) LTP PDL ₹{pdl:.2f} ke 0.5 ATR (₹{0.5 * atr:.2f}) ke andar ho, "
-                f"(3) Top-5 score me aaye aur PDL+0.1% (₹{pdl * 1.001:.2f}) ke paas arm ho, "
-                f"(4) 8/8 signal checks pass kare."
+                f"(2) LTP PDL ₹{pdl:.2f} ke {prox_max:.2f} ATR (₹{prox_max * atr:.2f}) ke andar ho, "
+                f"(3) Top-{shortlist_size} score me aaye aur PDL-{arm_buf * 100:.2f}% (₹{pdl * (1.0 - arm_buf):.2f}) ke paas arm ho, "
+                f"(4) Hard Gates + Confidence >= 70/100 pass kare."
             )
         elif side == "LONG":
             min_cond = (
                 f"LONG Arm & Entry ke liye: (1) Sector STRONG ho (RS >= +0.25%), "
-                f"(2) LTP PDH ₹{pdh:.2f} ke 0.5 ATR (₹{0.5 * atr:.2f}) ke andar ho, "
-                f"(3) Top-5 score me aaye aur PDH-0.1% (₹{pdh * 0.999:.2f}) ke paas arm ho, "
-                f"(4) 8/8 signal checks pass kare."
+                f"(2) LTP PDH ₹{pdh:.2f} ke {prox_max:.2f} ATR (₹{prox_max * atr:.2f}) ke andar ho, "
+                f"(3) Top-{shortlist_size} score me aaye aur PDH+{arm_buf * 100:.2f}% (₹{pdh * (1.0 + arm_buf):.2f}) ke paas arm ho, "
+                f"(4) Hard Gates + Confidence >= 70/100 pass kare."
             )
         else:
             min_cond = "Market Regime TREND_UP ya TREND_DOWN hona zaroori hai (abhi CHOPPY hai)."
 
         if ltp is None or ltp <= 0:
             stage = "NO_PRICE"
-            priority_order = 6
+            priority_order = 7
             detail = "No price tick/bar in this candle"
             why_not_taken = "Is 5m candle me is stock ka live price / bar nahi mila."
             counts["no_price"] += 1
@@ -274,7 +303,7 @@ def build_all_stocks_rows(
             sl = short_map.get(sym, {})
             stage = "ARMED"
             priority_order = 1
-            detail = f"Top-5 shortlist & within 0.1% arm buffer of {sl.get('level', '')} (prox {sl.get('proximity', '')} ATR)"
+            detail = f"Top-{shortlist_size} shortlist & within {arm_buf * 100:.2f}% arm buffer of {sl.get('level', '')} (prox {sl.get('proximity', '')} ATR)"
             sg = sig_by_sym.get(sym)
             if sg:
                 if sg.get("status") == "would trade":
@@ -291,22 +320,41 @@ def build_all_stocks_rows(
             sl = short_map[sym]
             stage = "SHORTLIST"
             priority_order = 2
-            detail = f"Top-5 shortlist (score {sl.get('score', '')}, prox {sl.get('proximity', '')} ATR), not armed yet"
-            arm_lvl = round(pdh * 0.999, 2) if side == "LONG" else round(pdl * 1.001, 2)
-            op_txt = ">=" if side == "LONG" else "<="
+            detail = f"Top-{shortlist_size} shortlist (score {sl.get('score', '')}, prox {sl.get('proximity', '')} ATR), not armed yet"
+            arm_lvl = round(pdh * (1.0 + arm_buf), 2) if side == "LONG" else round(pdl * (1.0 - arm_buf), 2)
+            op_txt = ">" if side == "LONG" else "<"
             why_not_taken = (
-                f"Top-5 Shortlist me tha (Score {sl.get('score', '')}, Prox {sl.get('proximity', '')} ATR), "
+                f"Top-{shortlist_size} Shortlist me tha (Score {sl.get('score', '')}, Prox {sl.get('proximity', '')} ATR), "
                 f"par Armed nahi hua kyunki LTP ₹{ltp:.2f} abhi arm level ({op_txt} ₹{arm_lvl:.2f}) tak nahi pahuncha."
             )
+        elif sym in open_set:
+            stage = "ALREADY_OPEN"
+            priority_order = 3
+            detail = "Excluded from scanner: position already open"
+            why_not_taken = "Is symbol me already open position hai, isliye scanner se exclude kiya gaya (duplicate entry blocked)."
+            counts["already_open"] += 1
+        elif sym in traded_set:
+            stage = "TRADED_TODAY"
+            priority_order = 3
+            detail = "Excluded from scanner: already traded today"
+            why_not_taken = "Is symbol me aaj pehle hi trade liya ja chuka hai, isliye scanner se exclude kiya gaya."
+            counts["traded_today"] += 1
+        elif outside_window:
+            win_txt = f"{no_before:%H:%M}-{no_after:%H:%M} IST" if (no_before and no_after) else "configured entry window"
+            stage = "OUTSIDE_ENTRY_WINDOW"
+            priority_order = 6
+            detail = f"Outside entry window ({win_txt})"
+            why_not_taken = f"Bar time {bar_time} entry window ({win_txt}) ke bahar hai, isliye new entries band hain."
+            counts["outside_window"] += 1
         elif want_mark is None:
             stage = "REGIME_CHOPPY"
-            priority_order = 5
+            priority_order = 6
             detail = "Market regime is CHOPPY (no directional entries)"
             why_not_taken = "Market Regime CHOPPY tha, isliye kisi bhi stock me trade allowed nahi tha."
             counts["sector_filtered"] += 1
         elif mark != want_mark:
             stage = "SECTOR_FILTERED"
-            priority_order = 5
+            priority_order = 6
             detail = f"Sector {sec} is {mark or 'NEUTRAL'} (need {want_mark})"
             why_not_taken = (
                 f"Sector '{sec}' abhi {mark or 'NEUTRAL'} hai (Rank #{sm.get('rank', '-')}, RS {sm.get('rs_pct', 0)}%). "
@@ -316,23 +364,23 @@ def build_all_stocks_rows(
         else:
             lvl = float(pdh if side == "LONG" else pdl)
             prox = abs(ltp - lvl) / atr if atr > 0 else 99.0
-            if prox <= 0.5:
-                stage = "OUTSIDE_TOP5"
-                priority_order = 3
-                detail = f"Within 0.5 ATR ({prox:.2f} ATR from {lvl:.2f}) but ranked outside top-5"
-                why_not_taken = f"Level ke paas tha ({prox:.2f} ATR <= 0.50 ATR), par Top-5 Shortlist score me nahi aaya (aur stocks zyada paas the)."
+            if prox <= prox_max:
+                stage = "OUTSIDE_SHORTLIST"
+                priority_order = 4
+                detail = f"Within {prox_max:.2f} ATR ({prox:.2f} ATR from {lvl:.2f}) but ranked outside Top-{shortlist_size}"
+                why_not_taken = f"Level ke paas tha ({prox:.2f} ATR <= {prox_max:.2f} ATR), par Top-{shortlist_size} Shortlist score me nahi aaya."
                 counts["near_level"] += 1
             else:
                 stage = "FAR_FROM_LEVEL"
-                priority_order = 4
-                detail = f"{prox:.2f} ATR away from {'PDH' if side == 'LONG' else 'PDL'} {lvl:.2f} (> 0.5 ATR limit)"
+                priority_order = 5
+                detail = f"{prox:.2f} ATR away from {'PDH' if side == 'LONG' else 'PDL'} {lvl:.2f} (> {prox_max:.2f} ATR limit)"
                 why_not_taken = (
                     f"Breakout level ({'PDH' if side == 'LONG' else 'PDL'} ₹{lvl:.2f}) se bahut door tha: "
-                    f"Actual distance {prox:.2f} ATR (₹{abs(ltp - lvl):.2f}), jabki Shortlist ke liye <= 0.50 ATR (<= ₹{0.5 * atr:.2f}) chahiye."
+                    f"Actual distance {prox:.2f} ATR (₹{abs(ltp - lvl):.2f}), jabki Shortlist ke liye <= {prox_max:.2f} ATR (<= ₹{prox_max * atr:.2f}) chahiye."
                 )
                 counts["far_from_level"] += 1
 
-        priority_group = "TOP_PRIORITY" if stage in ("ARMED", "SHORTLIST", "OUTSIDE_TOP5") else "OTHER_STOCKS"
+        priority_group = "TOP_PRIORITY" if stage in ("ARMED", "SHORTLIST", "OUTSIDE_SHORTLIST", "ALREADY_OPEN") else "OTHER_STOCKS"
         rows.append({
             "symbol": sym,
             "sector": sec,
@@ -433,7 +481,7 @@ def build_signal_checks(cfg, regime_res: dict, sector_meta: dict, metrics: dict,
         why7 = f"Day Open ₹{day_open:.2f} pehle hi level cross kar chuka tha ({gap_req} chahiye)."
     else:
         why7 = f"Breakout level se {chase:.2f} ATR door tha (max allowed {max_chase:.1f} ATR)."
-    why8 = "" if gate_ok else f"Entry Gate / Timing / Sizing rukawat: {gate_reason or final_reason} (Entry window 09:30–14:15 aur risk limits pass hona zaroori hai)."
+    why8 = "" if gate_ok else f"Entry Gate / Timing / Sizing rukawat: {gate_reason or final_reason} (Entry window {cfg.no_entry_before:%H:%M}–{cfg.no_new_entries_after:%H:%M} aur risk limits pass hona zaroori hai)."
 
     return [
         {"step": 1, "name": "Market Regime", "passed": reg_ok,
@@ -483,6 +531,7 @@ def finalize_signal_checks(
     gate_reason: str,
     final_status: str,
     final_reason: str,
+    strategy_passed: bool | None = None,
 ) -> list:
     """Use strategy's own transparent checks + append Engine Sizing & Risk Gate; fallback to build_signal_checks."""
     if not native_checks:
@@ -494,24 +543,30 @@ def finalize_signal_checks(
         item = dict(c)
         item["step"] = idx
         out.append(item)
-    strategy_ok = all(c.get("passed") for c in out)
-    gate_ok = (final_status == "would trade") and (not gate_reason) and strategy_ok and (qty is not None and qty > 0)
+    strategy_ok = bool(strategy_passed) if strategy_passed is not None else all(c.get("passed") for c in out)
+    sizing_ok = (qty is None) or (qty > 0)
+    portfolio_rejected = (final_status != "would trade") and strategy_ok and (not gate_reason)
+    gate_ok = (not gate_reason) and sizing_ok and (not portfolio_rejected)
     why_gate = ""
     if not gate_ok:
         if gate_reason:
             why_gate = f"Entry Gate / Timing: {gate_reason}"
-        elif final_status != "would trade" and strategy_ok:
-            why_gate = f"Sizing / Portfolio Gate: {final_reason}"
-        elif qty is not None and qty <= 0:
+        elif not sizing_ok:
             why_gate = f"Sizing Gate: Calculated qty={qty} (Risk/Notional cap check failed)"
+        elif portfolio_rejected:
+            why_gate = f"Sizing / Portfolio Gate: {final_reason}"
         else:
-            why_gate = f"Entry Gate / Timing / Sizing rukawat: {final_reason}"
+            why_gate = "Time window, capital, or max open positions gate failed"
     cap_rs = round((float(cfg.capital) * float(cfg.leverage)) / max(1, int(cfg.max_open_positions)), 0)
+    actual_txt = (
+        f"Qty {qty if qty is not None else '-'} | {final_status.upper()}"
+        + (f": {final_reason}" if (not gate_ok and final_reason) else "")
+    )
     out.append({
         "step": len(out) + 1,
         "name": "Sizing & Risk Gate",
         "passed": gate_ok,
-        "actual": f"Qty {qty if qty is not None else '-'} | {final_status.upper()}",
+        "actual": actual_txt,
         "required": f"Qty > 0 (risk ₹{cfg.risk_per_trade_rs:.0f}, cap ₹{cap_rs:,.0f}), time {cfg.no_entry_before:%H:%M}–{cfg.no_new_entries_after:%H:%M}, limits OK",
         "why_failed": why_gate,
         "error": False,
@@ -529,8 +584,14 @@ def summarize_signal_checks(checks: list, min_condition_override: str | None = N
         if not c.get("passed") and c.get("why_failed")
     ]
     has_error = any(bool(c.get("error")) for c in (checks or []))
+    has_weighted = any(
+        (c.get("code") == "WEIGHTED_SCORE" or c.get("gate_type") == "WEIGHTED_SCORE")
+        for c in (checks or [])
+    )
     if min_condition_override:
         min_cond = min_condition_override
+    elif has_weighted:
+        min_cond = "Entry requires all Hard Gates + Weighted Confidence Gate + Engine Sizing & Risk Gate to pass."
     elif checks:
         names = ", ".join(f"({c['step']}) {c['name']}" for c in checks)
         min_cond = f"Entry lene ke liye {total_checks} me se {total_checks} checks pass hona zaroori hai: {names}."
@@ -591,6 +652,8 @@ def build_scan_document(
     prices: dict,
     signals_section: list,
     strategy_meta: dict,
+    open_symbols=None,
+    traded_symbols=None,
 ):
     passed_cnt = sum(1 for s in signals_section if s.get("status") == "would trade")
     rej_cnt = len(signals_section) - passed_cnt
@@ -602,13 +665,15 @@ def build_scan_document(
 
     all_stocks, stage_counts = build_all_stocks_rows(
         day_levels, prices, sectors, scanner, scanner.get("armed") or [],
-        signals_section=signals_section, bar_time=bar_time,
+        signals_section=signals_section, bar_time=bar_time, cfg=cfg,
+        open_symbols=open_symbols, traded_symbols=traded_symbols,
     )
 
     funnel = {
         "universe_total": universe_total,
         "prefilter_kept": len(day_levels),
         "prefilter_dropped": max(0, universe_total - len(day_levels)),
+        "shortlist_size": int(getattr(cfg, "shortlist_size", 15)),
         **stage_counts,
         "signals_evaluated": len(signals_section),
         "signals_passed": passed_cnt,

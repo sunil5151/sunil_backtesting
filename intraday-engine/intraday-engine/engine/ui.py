@@ -12,7 +12,7 @@ import socket
 from urllib.parse import parse_qs, urlparse
 
 PAGE = Path(__file__).with_name("page.html")
-MAX_BODY = 131072
+MAX_BODY = 1048576
 
 CODE_FORM = (b"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
              b"<title>intraday-engine</title><body style='font-family:sans-serif;margin:40px auto;max-width:320px'>"
@@ -105,6 +105,23 @@ def make_server(cfg, controller, log):
                 return self._json(200, controller.get_s3_activity(day, limit))
             if url.path == "/api/dryrun/options":
                 return self._json(200, controller.get_dryrun_options())
+            if url.path == "/api/signals":
+                q = parse_qs(url.query)
+                day = (q.get("day") or [None])[0]
+                status = (q.get("status") or ["ALL"])[0]
+                query = (q.get("q") or [""])[0]
+                try:
+                    limit = int((q.get("limit") or ["250"])[0])
+                except ValueError:
+                    limit = 250
+                try:
+                    offset = int((q.get("offset") or ["0"])[0])
+                except ValueError:
+                    offset = 0
+                return self._json(
+                    200,
+                    controller.get_signals_page(day=day, status=status, query=query, limit=limit, offset=offset),
+                )
             if url.path == "/api/socket/info":
                 return self._json(200, controller.get_socket_info())
             self._json(404, {"ok": False, "message": "Not found."})
@@ -119,7 +136,7 @@ def make_server(cfg, controller, log):
                 return self._json(403, {"ok": False, "message": "Not allowed."})
             length = int(self.headers.get("Content-Length") or 0)
             if length > MAX_BODY:
-                return self._json(413, {"ok": False, "message": "Too large."})
+                return self._json(413, {"ok": False, "message": f"Payload too large (max {MAX_BODY // 1024} KB)."})
             try:
                 body = json.loads(self.rfile.read(length) or b"{}") if length else {}
             except ValueError:
@@ -134,6 +151,8 @@ def make_server(cfg, controller, log):
             elif url.path == "/api/dryrun":
                 done, msg = controller.request_dryrun(
                     day=body.get("day"),
+                    start_date=body.get("start_date"),
+                    end_date=body.get("end_date"),
                     start_time=body.get("start_time"),
                     end_time=body.get("end_time"),
                 )

@@ -13,10 +13,18 @@ def _zscores(values):
     return [float((v - mean) / std) for v in arr]
 
 
-def scan_candidates(regime_active, sectors, kept_levels, last_prices, nifty_pct, cfg):
+def scan_candidates(regime_active, sectors, kept_levels, last_prices, nifty_pct, cfg, bar_time=None, exclude_symbols=None):
     """Return {"side": "LONG"|"SHORT"|None, "shortlist": [...], "armed": [...]}."""
     if regime_active not in ("TREND_UP", "TREND_DOWN") or nifty_pct is None:
         return {"side": None, "shortlist": [], "armed": []}
+
+    # Stop evaluating/arming new entry signals outside the intraday entry window
+    if bar_time is not None:
+        no_before = getattr(cfg, "no_entry_before", None)
+        no_after = getattr(cfg, "no_new_entries_after", None)
+        if (no_before and bar_time < no_before) or (no_after and bar_time > no_after):
+            side = "LONG" if regime_active == "TREND_UP" else "SHORT"
+            return {"side": side, "shortlist": [], "armed": []}
 
     side = "LONG" if regime_active == "TREND_UP" else "SHORT"
     want_mark = "STRONG" if side == "LONG" else "WEAK"
@@ -24,9 +32,10 @@ def scan_candidates(regime_active, sectors, kept_levels, last_prices, nifty_pct,
     if not allowed_sectors:
         return {"side": side, "shortlist": [], "armed": []}
 
+    excluded = set(exclude_symbols) if exclude_symbols else set()
     candidates = []
     for sym, row in kept_levels.items():
-        if row["sector"] not in allowed_sectors:
+        if sym in excluded or row["sector"] not in allowed_sectors:
             continue
         ltp = last_prices.get(sym)
         pdc, pdh, pdl, atr = row.get("pdc"), row.get("pdh"), row.get("pdl"), row.get("atr")

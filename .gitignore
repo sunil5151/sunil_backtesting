@@ -7,6 +7,7 @@
 
 # Local runtime DB, logs & Python caches
 **/data/engine.db*
+**/data/quant_context/
 **/logs/*.log*
 **/__pycache__/
 *.py[cod]

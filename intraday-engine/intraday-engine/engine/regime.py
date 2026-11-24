@@ -41,6 +41,8 @@ def _eval_one_bar(nifty_bars, breadth, cfg, state):
             last_adx = float(adx_res[2].iloc[-1])
             if not math.isnan(last_adx):
                 adx_val = round(last_adx, 2)
+            else:
+                adx_val = 0.0
         except Exception:
             adx_val = None
 
@@ -63,14 +65,18 @@ def _eval_one_bar(nifty_bars, breadth, cfg, state):
     day_eff = round(abs(nifty_close - day_open) / (day_high - day_low), 3) if day_high > day_low else 0.0
 
     choppy_hits = 0
-    if adx_val is not None and adx_val < cfg.adx_below:
+    adx_min_trend = float(getattr(cfg, "adx_min_trend", 18.0))
+    adx_below_cfg = float(getattr(cfg, "adx_below", 18.0))
+    if adx_val is None or adx_val < adx_below_cfg:
         choppy_hits += 1
     if crosses >= cfg.crosses_min:
         choppy_hits += 1
     if breadth is not None and cfg.breadth_low <= breadth <= cfg.breadth_high:
         choppy_hits += 1
 
-    if choppy_hits >= 2:
+    # Hard ADX(14) >= 18 gate: never classify a low-ADX (< 18) or unconfirmed-ADX market as TREND_UP / TREND_DOWN
+    adx_trend_ok = (adx_val is not None) and (adx_val >= adx_min_trend)
+    if (not adx_trend_ok) or choppy_hits >= 2:
         raw = "CHOPPY"
     elif nifty_close > sess_mean and breadth is not None and breadth > 1.0:
         raw = "TREND_UP"
@@ -83,7 +89,12 @@ def _eval_one_bar(nifty_bars, breadth, cfg, state):
     pending_raw = state["pending_raw"]
     pending_count = state["pending_count"]
 
-    if raw == active:
+    # Immediate Bar-1 safety block when Raw Regime flips to CHOPPY (no 2-bar lag on choppy exit)
+    if raw == "CHOPPY":
+        active = "CHOPPY"
+        pending_raw = None
+        pending_count = 0
+    elif raw == active:
         pending_raw = None
         pending_count = 0
     else:

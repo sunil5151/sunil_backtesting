@@ -13,12 +13,14 @@ from engine import sysmem
 from engine.bars import (
     Context,
     compute_rr_metrics,
+    compute_session_bar_index,
     evaluate_strategy_bar,
     fetch_armed_bars,
     load_strategy_plug,
 )
 from engine.config import parse_hhmm
 from engine.dryrun import get_dryrun_options, run_dry_session
+from engine.dryrun_range import MAX_DRYRUN_RANGE_DAYS, parse_iso_date
 from engine.exits import evaluate_position_exit
 from engine.feed import Feed
 from engine.levels import kept_by_symbol, load_or_build_levels, sector_eligibility
@@ -140,6 +142,7 @@ class Controller:
         self.strategy_mod, self.strategy = load_strategy_plug(cfg)
         self.last_qualification = qualify_strategy_file(cfg, cfg.strategy_file) if cfg.strategy_file else None
         self.signals = store.get_signals()
+        self._signals_version = 1 if self.signals else 0
         self._signaled_today = {
             s["symbol"] for s in self.signals
             if s["day"] == today and s["mode"] == "live" and s["status"] == "would trade"
@@ -321,6 +324,10 @@ class Controller:
 
         with self._lock:
             rows = list(self.levels_rows)
+            if self._signaled_day != day:
+                self._signaled_today, self._signaled_day = set(), day
+            open_syms = {p["symbol"] for p in self.open_positions}
+            traded_syms = set(self._signaled_today)
         kept_map = kept_by_symbol(rows, self.cfg.min_members_per_sector)
         if not kept_map:
             return
@@ -336,7 +343,10 @@ class Controller:
         regime_res["nifty_pct"] = nifty_pct
 
         sectors = rank_sectors(kept_map, prices, nifty_pct, self.cfg)
-        scanner = scan_candidates(regime_res["active"], sectors, kept_map, prices, nifty_pct, self.cfg)
+        scanner = scan_candidates(
+            regime_res["active"], sectors, kept_map, prices, nifty_pct, self.cfg,
+            bar_time=boundary.time(), exclude_symbols=open_syms | traded_syms,
+        )
 
         strong = [s["sector"] for s in sectors if s["mark"] == "STRONG"]
         weak = [s["sector"] for s in sectors if s["mark"] == "WEAK"]
@@ -366,6 +376,9 @@ class Controller:
                 scan_t0=scan_t0,
             )
 
+        with self._lock:
+            open_syms_after = {p["symbol"] for p in self.open_positions}
+            traded_syms_after = set(self._signaled_today)
         dur_ms = int((time.perf_counter() - scan_t0) * 1000)
         strat_meta = strategy_meta_dict(self.cfg, self.strategy_mod, self.strategy, qualification=self.last_qualification)
         doc, idx_entry = build_scan_document(
@@ -383,6 +396,8 @@ class Controller:
             prices=prices,
             signals_section=sigs_sec,
             strategy_meta=strat_meta,
+            open_symbols=open_syms_after,
+            traded_symbols=traded_syms_after,
         )
         # Update live signals inserted in this cycle with exact S3 scan_file & scan_id
         for sr in self.signals[:len(sigs_sec)]:
@@ -403,6 +418,212 @@ class Controller:
             }
         self._refresh()
 
+    def _live_entry_gate_reason(self, boundary) -> str:
+        """Return blocking entry gate reason for live evaluation, or empty string if clear."""
+        if boundary.time() < self.cfg.no_entry_before:
+            return f"Before entry window ({self.cfg.no_entry_before:%H:%M})"
+        if boundary.time() > self.cfg.no_new_entries_after:
+            return f"After entry cutoff ({self.cfg.no_new_entries_after:%H:%M})"
+        if not self.link.orders_allowed():
+            return "Analyze mode is OFF or heartbeat stale"
+        if self._free_mb is not None and self._free_mb < self.cfg.block_free_mb:
+            return f"Free RAM below {self.cfg.block_free_mb} MB"
+        return ""
+
+    def _record_missing_bar_signal(
+        self, day, bar_hhmm, sym, row, scanner, prices, ready_time, idx_1, dur_ms, fetch_err,
+    ) -> tuple[dict, dict]:
+        """Build rejected signal records and log activity when armed 5m bars cannot be fetched."""
+        side_miss = scanner["side"] or ""
+        sig_no, sig_full_id = make_signal_ids(day, bar_hhmm, sym, side_miss, idx_1)
+        miss_reason = fetch_err or "5m bar data missing"
+        chk_sum = {
+            "passed_checks": 0, "total_checks": 8, "failed_checks": 1,
+            "failed_reasons": [f"Data missing: {miss_reason}"],
+            "min_condition": MIN_ENTRY_CONDITION_TEXT,
+        }
+        sig_sec = {
+            "signal_no": sig_no, "signal_id": sig_full_id,
+            "symbol": sym, "sector": row["sector"], "side": side_miss,
+            "status": "rejected", "reason": miss_reason, "qty": None,
+            "entry_price": prices.get(sym), "stop_loss": None, "target": None,
+            "rvol": None, "slot_mult": None,
+            "rr_ratio": None, "risk_rs": None, "reward_rs": None, "error": None,
+            "checks": [], **chk_sum,
+        }
+        sig_row = {
+            "day": day, "bar_time": bar_hhmm, "ready_time": ready_time,
+            "symbol": sym, "sector": row["sector"], "side": side_miss,
+            "entry_price": prices.get(sym), "stop_loss": None, "target": None,
+            "rvol": None, "slot_mult": None, "status": "rejected",
+            "reason": miss_reason, "mode": "live",
+            "qty": None, "scan_id": "", "signal_no": sig_no, "signal_id": sig_full_id,
+            "scan_file": "", "duration_ms": dur_ms,
+            "rr_ratio": None, "risk_rs": None, "reward_rs": None, "error": None, **chk_sum,
+        }
+        self.store.add_activity(f"{bar_hhmm} {sym}: signal rejected ({miss_reason}).", "warn")
+        return sig_row, sig_sec
+
+    def _build_live_armed_context(self, boundary, sym, row, s_meta, metrics, regime_res, prices):
+        """Snapshot thread-shared position state and build strategy `Context` for one armed symbol."""
+        s_rank = int(s_meta.get("rank", 99))
+        mark = s_meta.get("mark", "")
+        s_bias = 1 if mark == "STRONG" else (-1 if mark == "WEAK" else 0)
+        sec_rs = s_meta.get("rs_pct")
+        adx_val = regime_res.get("adx")
+        bar_idx = compute_session_bar_index(boundary, self.cfg.market_open, self.cfg.rescan_minutes)
+        with self._lock:
+            open_pos = list(self.open_positions)
+            closed_pos = list(self.closed_trades)
+            traded_today = set(self._signaled_today)
+            free_mb = self._free_mb
+        ctx = Context(
+            now=boundary,
+            regime=regime_res["active"],
+            sector=row["sector"],
+            sector_rank=s_rank,
+            sector_bias=s_bias,
+            pdh=float(row["pdh"]),
+            pdl=float(row["pdl"]),
+            pdc=float(row["pdc"]),
+            vwap=float(metrics["vwap"]),
+            atr=float(row["atr"]),
+            day_open=float(metrics["day_open"]),
+            day_high=float(metrics["day_high"]),
+            day_low=float(metrics["day_low"]),
+            slot_volume_avg=float(metrics["slot_volume_avg"]),
+            rvol=float(metrics["rvol"]),
+            ltp=float(prices.get(sym, metrics["bar_close"])),
+            traded_today=(sym in traded_today),
+            _held_symbols={p["symbol"] for p in open_pos},
+            atr_5m=float(metrics.get("atr_5m") or 0.0),
+            raw_regime=str(regime_res.get("raw") or regime_res["active"]),
+            adx_14=float(adx_val) if adx_val is not None else None,
+            sector_rs_pct=float(sec_rs) if sec_rs is not None else None,
+            open_positions_count=len(open_pos),
+            max_open_positions=int(self.cfg.max_open_positions),
+            available_capital=float(self.cfg.capital),
+            bar_index=bar_idx,
+        )
+        return ctx, open_pos, closed_pos, traded_today, free_mb
+
+    def _resolve_live_signal_decision(
+        self, day, bar_hhmm, sym, row, sig, eval_out, metrics, scanner,
+        prices, gate_reason, open_pos, closed_pos, traded_today, free_mb,
+    ) -> tuple[str, str, float | None, float | None, int | None, str]:
+        """Run position sizing and entry gates for a live signal and submit order when approved."""
+        side = eval_out.get("side") or (scanner["side"] or "")
+        stop_loss = eval_out.get("stop_loss")
+        target = eval_out.get("target")
+        qty = None
+
+        if sig is not None and not gate_reason and not eval_out.get("error"):
+            qty_calc, _, size_reason = compute_position_size(self.cfg, metrics["bar_close"], sig.stop_loss)
+            if qty_calc <= 0:
+                return "rejected", sig.side, sig.stop_loss, sig.target, 0, size_reason
+            today_sum = summarize_today(self.cfg, open_pos, closed_pos, {k: {"ltp": v} for k, v in prices.items()})
+            ltp_now = self.feed.snapshot_prices().get(sym) or prices.get(sym, metrics["bar_close"])
+            gate_ok, gate_err = check_entry_gates(
+                self.cfg, open_pos, today_sum, sym, row["sector"], sig.side,
+                ltp_now, metrics["bar_close"], float(row["atr"]), traded_today,
+                free_mb, self.link.orders_allowed(), bool(self.link.reachable),
+            )
+            if not gate_ok:
+                return "rejected", sig.side, sig.stop_loss, sig.target, qty_calc, gate_err
+            self._signaled_today.add(sym)
+            self.orders.submit_entry({
+                "day": day,
+                "bar_time": bar_hhmm,
+                "symbol": sym,
+                "sector": row["sector"],
+                "side": sig.side,
+                "qty": qty_calc,
+                "decision_price": float(ltp_now),
+                "stop_loss": float(sig.stop_loss),
+                "target": sig.target,
+                "tick_age_s": self.feed.tick_age_seconds(),
+            })
+            return "would trade", sig.side, sig.stop_loss, sig.target, qty_calc, sig.reason
+
+        if stop_loss:
+            qty, _, _ = compute_position_size(self.cfg, metrics["bar_close"], stop_loss)
+        if gate_reason:
+            reason = gate_reason if sig is not None else f"{gate_reason}; {eval_out.get('reason', '')}".strip("; ")
+        else:
+            reason = eval_out.get("reason") or eval_out.get("error") or "Rejected by strategy"
+        return "rejected", side, stop_loss, target, qty, reason
+
+    def _evaluate_single_armed_live(
+        self, boundary, day, bar_hhmm, sym, row, regime_res, sec_info,
+        scanner, prices, gate_reason, idx_1, scan_t0,
+    ) -> tuple[dict, dict]:
+        """Fetch bars, evaluate strategy, check gates, and format signal records for one armed stock."""
+        metrics, fetch_err = fetch_armed_bars(self.link, self.cfg, sym, boundary, wait_retry_s=5.0)
+        ready_time = datetime.now(IST).strftime("%H:%M:%S")
+        dur_ms = int((time.perf_counter() - scan_t0) * 1000) if scan_t0 else 0
+        if metrics is None:
+            return self._record_missing_bar_signal(
+                day, bar_hhmm, sym, row, scanner, prices, ready_time, idx_1, dur_ms, fetch_err,
+            )
+
+        s_meta = sec_info.get(row["sector"], {})
+        ctx, open_pos, closed_pos, traded_today, free_mb = self._build_live_armed_context(
+            boundary, sym, row, s_meta, metrics, regime_res, prices,
+        )
+        sig, eval_out = evaluate_strategy_bar(
+            self.strategy, self.strategy_mod, sym, metrics["bars"], ctx, self.cfg,
+            regime_res=regime_res, s_meta=s_meta, metrics=metrics, row=row,
+            gate_reason=gate_reason,
+        )
+        ready_time = datetime.now(IST).strftime("%H:%M:%S")
+        slot_mult = round(metrics["bar_volume"] / metrics["slot_volume_avg"], 2) if metrics["slot_volume_avg"] > 0 else 0.0
+        entry_px = round(metrics["bar_close"], 2)
+
+        status, side, stop_loss, target, qty, reason = self._resolve_live_signal_decision(
+            day, bar_hhmm, sym, row, sig, eval_out, metrics, scanner,
+            prices, gate_reason, open_pos, closed_pos, traded_today, free_mb,
+        )
+
+        sig_no, sig_full_id = make_signal_ids(day, bar_hhmm, sym, side, idx_1)
+        checks = finalize_signal_checks(
+            eval_out.get("checks"), self.cfg, regime_res, s_meta, metrics, row,
+            side, qty, gate_reason, status, reason, strategy_passed=(sig is not None),
+        )
+        chk_sum = summarize_signal_checks(checks, min_condition_override=eval_out.get("min_condition"))
+        rr_m = compute_rr_metrics(entry_px, stop_loss, target, qty=qty)
+
+        sigs_sec_item = {
+            "signal_no": sig_no,
+            "signal_id": sig_full_id,
+            "symbol": sym,
+            "sector": row["sector"],
+            "side": side,
+            "status": status,
+            "reason": reason,
+            "qty": qty,
+            "entry_price": entry_px,
+            "stop_loss": stop_loss,
+            "target": target,
+            "rvol": metrics["rvol"],
+            "slot_mult": slot_mult,
+            "rr_ratio": rr_m["rr_ratio"],
+            "risk_rs": rr_m["risk_rs"],
+            "reward_rs": rr_m["reward_rs"],
+            "error": eval_out.get("error"),
+            "checks": checks,
+            **chk_sum,
+        }
+        sig_row = {
+            **sigs_sec_item,
+            "day": day, "bar_time": bar_hhmm, "ready_time": ready_time,
+            "mode": "live", "scan_id": "", "scan_file": "", "duration_ms": dur_ms,
+        }
+        self.store.add_activity(
+            f"{bar_hhmm} {sym} {side}: {status} — {reason}",
+            "good" if status == "would trade" else ("bad" if eval_out.get("error") else "info"),
+        )
+        return sig_row, sigs_sec_item
+
     def _evaluate_armed_live(self, boundary, day, bar_hhmm, regime_res, sectors, scanner, kept_map, prices, scan_t0=None):
         """Phase 3/4: fetch 5m history for armed symbols only and run strategy.on_bar."""
         if self._signaled_day != day:
@@ -411,200 +632,27 @@ class Controller:
         sigs_sec = []
         sig_rows_bar = []
         sec_info = {s["sector"]: s for s in sectors}
-        gate_reason = ""
-        if boundary.time() < self.cfg.no_entry_before:
-            gate_reason = f"Before entry window ({self.cfg.no_entry_before:%H:%M})"
-        elif boundary.time() > self.cfg.no_new_entries_after:
-            gate_reason = f"After entry cutoff ({self.cfg.no_new_entries_after:%H:%M})"
-        elif not self.link.orders_allowed():
-            gate_reason = "Analyze mode is OFF or heartbeat stale"
-        elif self._free_mb is not None and self._free_mb < self.cfg.block_free_mb:
-            gate_reason = f"Free RAM below {self.cfg.block_free_mb} MB"
+        gate_reason = self._live_entry_gate_reason(boundary)
+
+        # Do not evaluate new entry signals outside the configured intraday entry window
+        if boundary.time() < self.cfg.no_entry_before or boundary.time() > self.cfg.no_new_entries_after:
+            return sigs_sec
 
         for sym in scanner["armed"]:
+            with self._lock:
+                open_syms = {p["symbol"] for p in self.open_positions}
+                traded_syms = set(self._signaled_today)
+            if sym in open_syms or sym in traded_syms:
+                continue
             row = kept_map.get(sym)
             if not row:
                 continue
-            metrics, fetch_err = fetch_armed_bars(self.link, self.cfg, sym, boundary, wait_retry_s=5.0)
-            ready_time = datetime.now(IST).strftime("%H:%M:%S")
-            idx_1 = len(sigs_sec) + 1
-            dur_ms = int((time.perf_counter() - scan_t0) * 1000) if scan_t0 else 0
-            if metrics is None:
-                side_miss = scanner["side"] or ""
-                sig_no, sig_full_id = make_signal_ids(day, bar_hhmm, sym, side_miss, idx_1)
-                miss_reason = fetch_err or "5m bar data missing"
-                chk_sum = {
-                    "passed_checks": 0, "total_checks": 8, "failed_checks": 1,
-                    "failed_reasons": [f"Data missing: {miss_reason}"],
-                    "min_condition": MIN_ENTRY_CONDITION_TEXT,
-                }
-                sig_row = {
-                    "day": day, "bar_time": bar_hhmm, "ready_time": ready_time,
-                    "symbol": sym, "sector": row["sector"], "side": side_miss,
-                    "entry_price": prices.get(sym), "stop_loss": None, "target": None,
-                    "rvol": None, "slot_mult": None, "status": "rejected",
-                    "reason": miss_reason, "mode": "live",
-                    "qty": None, "scan_id": "", "signal_no": sig_no, "signal_id": sig_full_id,
-                    "scan_file": "", "duration_ms": dur_ms,
-                    "rr_ratio": None, "risk_rs": None, "reward_rs": None, "error": None, **chk_sum,
-                }
-                sig_rows_bar.append(sig_row)
-                self.store.add_activity(f"{bar_hhmm} {sym}: signal rejected ({miss_reason}).", "warn")
-                sigs_sec.append({
-                    "signal_no": sig_no, "signal_id": sig_full_id,
-                    "symbol": sym, "sector": row["sector"], "side": side_miss,
-                    "status": "rejected", "reason": miss_reason, "qty": None,
-                    "entry_price": prices.get(sym), "stop_loss": None, "target": None,
-                    "rvol": None, "slot_mult": None,
-                    "rr_ratio": None, "risk_rs": None, "reward_rs": None, "error": None,
-                    "checks": [], **chk_sum,
-                })
-                continue
-
-            s_meta = sec_info.get(row["sector"], {})
-            s_rank = int(s_meta.get("rank", 99))
-            mark = s_meta.get("mark", "")
-            s_bias = 1 if mark == "STRONG" else (-1 if mark == "WEAK" else 0)
-            with self._lock:
-                open_pos = list(self.open_positions)
-                closed_pos = list(self.closed_trades)
-                traded_today = set(self._signaled_today)
-                free_mb = self._free_mb
-            ctx = Context(
-                now=boundary,
-                regime=regime_res["active"],
-                sector=row["sector"],
-                sector_rank=s_rank,
-                sector_bias=s_bias,
-                pdh=float(row["pdh"]),
-                pdl=float(row["pdl"]),
-                pdc=float(row["pdc"]),
-                vwap=float(metrics["vwap"]),
-                atr=float(row["atr"]),
-                day_open=float(metrics["day_open"]),
-                day_high=float(metrics["day_high"]),
-                day_low=float(metrics["day_low"]),
-                slot_volume_avg=float(metrics["slot_volume_avg"]),
-                rvol=float(metrics["rvol"]),
-                ltp=float(prices.get(sym, metrics["bar_close"])),
-                traded_today=(sym in traded_today),
-                _held_symbols={p["symbol"] for p in open_pos},
+            sig_row, sig_sec = self._evaluate_single_armed_live(
+                boundary, day, bar_hhmm, sym, row, regime_res, sec_info,
+                scanner, prices, gate_reason, len(sigs_sec) + 1, scan_t0,
             )
-            sig, eval_out = evaluate_strategy_bar(
-                self.strategy, self.strategy_mod, sym, metrics["bars"], ctx, self.cfg,
-                regime_res=regime_res, s_meta=s_meta, metrics=metrics, row=row,
-                gate_reason=gate_reason,
-            )
-            ready_time = datetime.now(IST).strftime("%H:%M:%S")
-            slot_mult = round(metrics["bar_volume"] / metrics["slot_volume_avg"], 2) if metrics["slot_volume_avg"] > 0 else 0.0
-
-            entry_px = round(metrics["bar_close"], 2)
-            side = eval_out.get("side") or (scanner["side"] or "")
-            stop_loss = eval_out.get("stop_loss")
-            target = eval_out.get("target")
-            qty = None
-            if sig is not None and not gate_reason and not eval_out.get("error"):
-                qty_calc, _, size_reason = compute_position_size(self.cfg, metrics["bar_close"], sig.stop_loss)
-                if qty_calc <= 0:
-                    status = "rejected"
-                    side = sig.side
-                    stop_loss = sig.stop_loss
-                    target = sig.target
-                    qty = 0
-                    reason = size_reason
-                else:
-                    today_sum = summarize_today(self.cfg, open_pos, closed_pos, {k: {"ltp": v} for k, v in prices.items()})
-                    ltp_now = self.feed.snapshot_prices().get(sym) or prices.get(sym, metrics["bar_close"])
-                    gate_ok, gate_err = check_entry_gates(
-                        self.cfg, open_pos, today_sum, sym, row["sector"], sig.side,
-                        ltp_now, metrics["bar_close"], float(row["atr"]), traded_today,
-                        free_mb, self.link.orders_allowed(), bool(self.link.reachable),
-                    )
-                    if not gate_ok:
-                        status = "rejected"
-                        side = sig.side
-                        stop_loss = sig.stop_loss
-                        target = sig.target
-                        qty = qty_calc
-                        reason = gate_err
-                    else:
-                        status = "would trade"
-                        reason = sig.reason
-                        side = sig.side
-                        stop_loss = sig.stop_loss
-                        target = sig.target
-                        qty = qty_calc
-                        self._signaled_today.add(sym)
-                        self.orders.submit_entry({
-                            "day": day,
-                            "bar_time": bar_hhmm,
-                            "symbol": sym,
-                            "sector": row["sector"],
-                            "side": side,
-                            "qty": qty,
-                            "decision_price": float(ltp_now),
-                            "stop_loss": float(stop_loss),
-                            "target": target,
-                            "tick_age_s": self.feed.tick_age_seconds(),
-                        })
-            else:
-                status = "rejected"
-                if stop_loss:
-                    qty, _, _ = compute_position_size(self.cfg, metrics["bar_close"], stop_loss)
-                if gate_reason:
-                    reason = gate_reason if sig is not None else f"{gate_reason}; {eval_out.get('reason', '')}".strip("; ")
-                else:
-                    reason = eval_out.get("reason") or eval_out.get("error") or "Rejected by strategy"
-
-            sig_no, sig_full_id = make_signal_ids(day, bar_hhmm, sym, side, idx_1)
-            checks = finalize_signal_checks(
-                eval_out.get("checks"), self.cfg, regime_res, s_meta, metrics, row,
-                side, qty, gate_reason, status, reason,
-            )
-            chk_sum = summarize_signal_checks(checks, min_condition_override=eval_out.get("min_condition"))
-            rr_m = compute_rr_metrics(entry_px, stop_loss, target, qty=qty)
-
-            sig_row = {
-                "day": day, "bar_time": bar_hhmm, "ready_time": ready_time,
-                "symbol": sym, "sector": row["sector"], "side": side,
-                "entry_price": entry_px,
-                "stop_loss": stop_loss, "target": target,
-                "rvol": metrics["rvol"], "slot_mult": slot_mult,
-                "status": status, "reason": reason, "mode": "live", "qty": qty,
-                "scan_id": "", "signal_no": sig_no, "signal_id": sig_full_id,
-                "scan_file": "", "duration_ms": dur_ms,
-                "checks": checks,
-                "rr_ratio": rr_m["rr_ratio"],
-                "risk_rs": rr_m["risk_rs"],
-                "reward_rs": rr_m["reward_rs"],
-                "error": eval_out.get("error"), **chk_sum,
-            }
             sig_rows_bar.append(sig_row)
-            self.store.add_activity(
-                f"{bar_hhmm} {sym} {side}: {status} — {reason}",
-                "good" if status == "would trade" else ("bad" if eval_out.get("error") else "info"),
-            )
-            sigs_sec.append({
-                "signal_no": sig_no,
-                "signal_id": sig_full_id,
-                "symbol": sym,
-                "sector": row["sector"],
-                "side": side,
-                "status": status,
-                "reason": reason,
-                "qty": qty,
-                "entry_price": entry_px,
-                "stop_loss": stop_loss,
-                "target": target,
-                "rvol": metrics["rvol"],
-                "slot_mult": slot_mult,
-                "rr_ratio": rr_m["rr_ratio"],
-                "risk_rs": rr_m["risk_rs"],
-                "reward_rs": rr_m["reward_rs"],
-                "error": eval_out.get("error"),
-                "checks": checks,
-                **chk_sum,
-            })
+            sigs_sec.append(sig_sec)
 
         passed_bar = sum(1 for s in sig_rows_bar if s["status"] == "would trade")
         scan_file, scan_id = make_scan_names(day, bar_hhmm, len(kept_map), len(sig_rows_bar), passed_bar)
@@ -614,6 +662,7 @@ class Controller:
             self.store.add_signal(sr)
             with self._lock:
                 self.signals.insert(0, sr)
+                self._signals_version += 1
         return sigs_sec
 
     # ---------------------------------------------------------------- heartbeat
@@ -756,9 +805,73 @@ class Controller:
     def get_dryrun_options(self):
         return get_dryrun_options(self.cfg, self.store)
 
-    def request_dryrun(self, day=None, start_time=None, end_time=None):
+    def get_signals_page(self, day=None, status="ALL", query="", limit=250, offset=0) -> dict:
+        """Return filtered and paginated signals from memory for multi-day UI inspection."""
+        day_flt = str(day or "").strip()
+        if day_flt.upper() == "ALL":
+            day_flt = ""
+        st_flt = str(status or "ALL").strip().upper()
+        q_flt = str(query or "").strip().upper()
+        lim = max(1, min(2000, int(limit or 250)))
+        off = max(0, int(offset or 0))
+        with self._lock:
+            ver = self._signals_version
+            src = list(self.signals)
+        filtered = []
+        for x in src:
+            if day_flt and x.get("day") != day_flt:
+                continue
+            ok = x.get("status") in ("would trade", "would_trade")
+            is_err = bool(x.get("error") or x.get("has_error"))
+            if st_flt == "PASS" and not ok:
+                continue
+            if st_flt == "REJ" and ok:
+                continue
+            if st_flt == "ERR" and not is_err:
+                continue
+            if q_flt and q_flt not in str(x.get("symbol") or "").upper():
+                continue
+            filtered.append(x)
+        return {
+            "ok": True,
+            "version": ver,
+            "total": len(filtered),
+            "offset": off,
+            "limit": lim,
+            "items": filtered[off:off + lim],
+        }
+
+    def request_dryrun(self, day=None, start_time=None, end_time=None, start_date=None, end_date=None):
         now = datetime.now(IST)
-        clean_day = str(day or "").strip() or None
+        raw_day = str(day or "").strip()
+        raw_start_date = str(start_date or "").strip()
+        raw_end_date = str(end_date or "").strip()
+
+        d_single = parse_iso_date(raw_day) if raw_day else None
+        if raw_day and d_single is None:
+            return False, "Invalid date (use YYYY-MM-DD)."
+        d_start = parse_iso_date(raw_start_date) if raw_start_date else None
+        if raw_start_date and d_start is None:
+            return False, "Invalid start date (use YYYY-MM-DD)."
+        d_end = parse_iso_date(raw_end_date) if raw_end_date else None
+        if raw_end_date and d_end is None:
+            return False, "Invalid end date (use YYYY-MM-DD)."
+
+        if d_start and d_end:
+            if d_start > d_end:
+                return False, "Start date cannot be after end date."
+            if (d_end - d_start).days > MAX_DRYRUN_RANGE_DAYS:
+                return False, f"Dry run range cannot exceed {MAX_DRYRUN_RANGE_DAYS} calendar days."
+        elif d_start or d_end:
+            only = d_start or d_end
+            d_start, d_end = only, only
+        elif d_single:
+            d_start, d_end = d_single, d_single
+
+        clean_start_date = d_start.isoformat() if d_start else None
+        clean_end_date = d_end.isoformat() if d_end else None
+        clean_day = d_single.isoformat() if d_single else clean_end_date
+
         clean_start = str(start_time or "").strip() or None
         clean_end = str(end_time or "").strip() or None
         if clean_start:
@@ -780,9 +893,19 @@ class Controller:
                 return False, "Please wait: " + self.busy
             if self.session and self._state(now) != "market closed":
                 return False, "Stop the live session first before running a dry run."
-            day_lbl = clean_day or "last session"
+            if clean_start_date and clean_end_date and clean_start_date != clean_end_date:
+                day_lbl = f"{clean_start_date} → {clean_end_date}"
+            else:
+                day_lbl = clean_end_date or clean_day or "last session"
             tm_lbl = f"{clean_start or f'{self.cfg.market_open:%H:%M}'}–{clean_end or f'{self.cfg.market_close:%H:%M}'}"
-            self._dryrun_req = {"day": clean_day, "start_time": clean_start, "end_time": clean_end}
+            self._dryrun_req = {
+                "day": clean_day,
+                "start_date": clean_start_date,
+                "end_date": clean_end_date,
+                "range_label": day_lbl,
+                "start_time": clean_start,
+                "end_time": clean_end,
+            }
             self.busy = f"Dry run ({day_lbl}, {tm_lbl}): preparing"
         threading.Thread(target=self._dryrun_worker, name="dryrun", daemon=True).start()
         return True, f"Dry run started for {day_lbl} ({tm_lbl})."
@@ -804,6 +927,8 @@ class Controller:
                 start_time_req=req.get("start_time"),
                 end_time_req=req.get("end_time"),
                 strategy_mod=strat_mod,
+                start_date_req=req.get("start_date"),
+                end_date_req=req.get("end_date"),
             )
             with self._lock:
                 self.dryrun_summary = summary
@@ -816,6 +941,7 @@ class Controller:
                     self.latest_stock_reasons = last_mv.get("stock_reasons") or {}
                 if sigs is not None:
                     self.signals = sigs
+                    self._signals_version += 1
                 if not self.levels_rows:
                     self.levels_rows = self.store.get_daily_levels(datetime.now(IST).date().isoformat())
         except Exception:
@@ -853,7 +979,9 @@ class Controller:
             return False, msg, {}
         if auto_plug:
             ok2, msg2, qual = apply_plug_strategy(self, rel)
-            return ok2, msg2, {"file": rel, "qualification": qual}
+            if not ok2:
+                return False, f"Saved {rel}, but could not plug into socket: {msg2}", {"file": rel, "qualification": qual}
+            return True, msg2, {"file": rel, "qualification": qual}
         qual = qualify_strategy_file(self.cfg, rel)
         self._refresh()
         return True, msg, {"file": rel, "qualification": qual}
@@ -999,7 +1127,8 @@ class Controller:
         return self._snapshot
 
     # ----------------------------------------------------------------- snapshot
-    def _build(self, now, state):
+    def _build_banners(self, state) -> list[dict]:
+        """Build red/amber status alert banners for the UI header."""
         cfg, link = self.cfg, self.link
         banners = []
         if link.reachable is False:
@@ -1035,57 +1164,79 @@ class Controller:
                 "text": "Position mismatch with OpenAlgo: " + "; ".join(self.orders.reconcile_mismatches),
                 "fix": "Check OpenAlgo Positions / Orderbook vs engine Positions.",
             })
+        return banners
 
-        elig = sector_eligibility(self.levels_rows, cfg.min_members_per_sector) if self.levels_rows else {}
-        kept_count = sum(1 for r in self.levels_rows if r["kept"] and elig.get(r["sector"], {}).get("eligible", False))
-
-        live_prices = self.feed.snapshot_prices()
-        prices_map = {k: {"ltp": v} for k, v in live_prices.items()}
+    def _build_positions_and_today(self, live_prices: dict) -> tuple[list, dict, list, str]:
+        """Build open position rows, today's P&L summary, closed trade list, and active mode."""
         if self._view_source == "dryrun" and self.dryrun_summary and not self.session:
             ds = self.dryrun_summary
             pos_rows = list(ds.get("open_positions") or [])
-            today_sum = dict(ds.get("today") or summarize_today(cfg, [], [], {}))
-            closed_list = list(ds.get("closed_trades") or [])[:20]
-            today_mode = "dryrun"
-        else:
-            pos_rows = []
-            for p in self.open_positions:
-                ltp = live_prices.get(p["symbol"])
-                pnl_rs, r_mult = compute_position_mtm(p, ltp)
-                pos_rows.append({**p, "ltp": ltp, "pnl_rs": pnl_rs, "r_mult": r_mult})
-            today_sum = summarize_today(cfg, self.open_positions, self.closed_trades, prices_map)
-            closed_list = self.closed_trades[:20]
-            today_mode = "live"
+            today_sum = dict(ds.get("today") or summarize_today(self.cfg, [], [], {}))
+            closed_list = list(ds.get("closed_trades") or [])[:200]
+            return pos_rows, today_sum, closed_list, "dryrun"
 
-        sigs_list = self.signals[:100]
+        prices_map = {k: {"ltp": v} for k, v in live_prices.items()}
+        pos_rows = []
+        for p in self.open_positions:
+            ltp = live_prices.get(p["symbol"])
+            pnl_rs, r_mult = compute_position_mtm(p, ltp)
+            pos_rows.append({**p, "ltp": ltp, "pnl_rs": pnl_rs, "r_mult": r_mult})
+        today_sum = summarize_today(self.cfg, self.open_positions, self.closed_trades, prices_map)
+        return pos_rows, today_sum, self.closed_trades[:20], "live"
+
+    def _build_signals_summary(self, now) -> tuple[list, dict]:
+        """Slice latest UI signals and compute day/time-bucket/check-breakdown summary."""
+        sigs_list = self.signals[:200]
         sig_total = len(self.signals)
         sig_wt = sum(1 for x in self.signals if x.get("status") == "would trade")
-        sig_rej = sig_total - sig_wt
-        sig_errs = sum(1 for x in self.signals if x.get("error") or x.get("has_error"))
-        sig_bars = len({x.get("bar_time") for x in self.signals if x.get("bar_time")})
-        sig_morning = sum(1 for x in self.signals if "09:15" <= (x.get("bar_time") or "") < "11:30")
-        sig_midday = sum(1 for x in self.signals if "11:30" <= (x.get("bar_time") or "") < "13:30")
-        sig_afternoon = sum(1 for x in self.signals if (x.get("bar_time") or "") >= "13:30")
         min_cond_txt = (
             self.signals[0].get("min_condition")
             if (self.signals and self.signals[0].get("min_condition"))
             else (getattr(self.strategy_mod, "MIN_CONDITION_TEXT", None) or MIN_ENTRY_CONDITION_TEXT)
         )
+        by_day_map = {}
+        for x in self.signals:
+            d = x.get("day") or ""
+            if not d:
+                continue
+            b = by_day_map.setdefault(d, {"day": d, "total": 0, "would_trade": 0, "rejected": 0, "errors": 0})
+            b["total"] += 1
+            if x.get("status") == "would trade":
+                b["would_trade"] += 1
+            else:
+                b["rejected"] += 1
+            if x.get("error") or x.get("has_error"):
+                b["errors"] += 1
+        days_sorted = sorted(by_day_map.keys(), reverse=True)
+        by_day = [by_day_map[d] for d in days_sorted]
+        if len(days_sorted) > 1:
+            day_lbl = f"{days_sorted[-1]} → {days_sorted[0]}"
+        elif days_sorted:
+            day_lbl = days_sorted[0]
+        else:
+            day_lbl = now.date().isoformat()
         sigs_summary = {
-            "day": (self.signals[0]["day"] if self.signals else now.date().isoformat()),
+            "day": day_lbl,
+            "version": self._signals_version,
             "total": sig_total,
+            "shown": len(sigs_list),
             "would_trade": sig_wt,
-            "rejected": sig_rej,
-            "errors_count": sig_errs,
-            "distinct_bars": sig_bars,
-            "morning_0915_1130": sig_morning,
-            "midday_1130_1330": sig_midday,
-            "afternoon_1330_1530": sig_afternoon,
+            "rejected": sig_total - sig_wt,
+            "errors_count": sum(1 for x in self.signals if x.get("error") or x.get("has_error")),
+            "distinct_bars": len({(x.get("day"), x.get("bar_time")) for x in self.signals if x.get("bar_time")}),
+            "days": days_sorted,
+            "by_day": by_day,
+            "morning_0915_1130": sum(1 for x in self.signals if "09:15" <= (x.get("bar_time") or "") < "11:30"),
+            "midday_1130_1330": sum(1 for x in self.signals if "11:30" <= (x.get("bar_time") or "") < "13:30"),
+            "afternoon_1330_1530": sum(1 for x in self.signals if (x.get("bar_time") or "") >= "13:30"),
             "min_condition": min_cond_txt,
             "check_breakdown": compute_check_breakdown(self.signals),
         }
+        return sigs_list, sigs_summary
 
-        # Build per-stock dissection reasons (keeps clickable [Why?] working for every KEPT & DROP stock)
+    def _build_stock_reasons(self, elig: dict, live_prices: dict, sigs_list: list) -> dict:
+        """Build per-stock dissection dictionary so clickable [Why?] works for kept & dropped symbols."""
+        cfg = self.cfg
         stock_reasons = dict(self.latest_stock_reasons)
         mv = self.market_view or {}
         if not stock_reasons and self.levels_rows and mv.get("regime"):
@@ -1100,6 +1251,9 @@ class Controller:
                 kept_lv, merged_prices, mv.get("sectors") or [], sc, sc.get("armed") or [],
                 signals_section=[x for x in sigs_list if x.get("bar_time") == mv.get("bar_time")],
                 bar_time=mv.get("bar_time") or "",
+                cfg=cfg,
+                open_symbols={p["symbol"] for p in self.open_positions},
+                traded_symbols=set(self._signaled_today),
             )
             stock_reasons = {r["symbol"]: r for r in rows_all}
         for r in self.levels_rows:
@@ -1129,24 +1283,90 @@ class Controller:
                         if eff_kept else f"Pre-filter DROP hua: {drop_why} (20d Val: ₹{r.get('avg_val_cr') or 0} Cr, ATR%: {r.get('atr_pct') or 0}%)."
                     ),
                 }
+        return stock_reasons
+
+    def _build_state_line(self, state: str) -> str:
+        """Format the headline status message for live, dry-run replay, or dry-run loaded state."""
+        if str(self.busy).startswith("Dry run"):
+            return "Dry run replay in progress (0 real orders) — Do NOT press START until replay finishes."
+        if state == "idle" and self._view_source == "dryrun" and self.dryrun_summary and not self.session:
+            ds = self.dryrun_summary
+            n_days = int(ds.get("days_count") or 1)
+            days_note = f" [{n_days} trading days]" if n_days > 1 else ""
+            return (
+                f"Dry run loaded for {ds['day']}{days_note} ({ds.get('start_time', '09:15')}–{ds.get('end_time', '15:15')}) "
+                f"with '{ds.get('strategy')}'. Inspect signals, simulated trades & P&L below, or press START for live paper session."
+            )
+        return state_line(state, self.cfg)
+
+    def _build_universe_snapshot(self, elig: dict, kept_count: int) -> dict:
+        """Build the universe counts and annotated symbol rows section for the UI snapshot."""
+        cfg = self.cfg
+        return {
+            "total": len(self.levels_rows),
+            "kept": kept_count,
+            "dropped": len(self.levels_rows) - kept_count,
+            "eligible_sectors": sum(1 for v in elig.values() if v["eligible"]),
+            "sectors": elig,
+            "rows": [
+                {
+                    **r,
+                    "sector_eligible": elig.get(r["sector"], {}).get("eligible", False),
+                    "effective_kept": bool(r["kept"] and elig.get(r["sector"], {}).get("eligible", False)),
+                    "effective_reason": r["drop_reason"] if not r["kept"] else (
+                        "" if elig.get(r["sector"], {}).get("eligible", False)
+                        else f"Sector < {cfg.min_members_per_sector} kept"
+                    ),
+                }
+                for r in self.levels_rows
+            ],
+        }
+
+    def _build_visibility_snapshot(self, elig: dict, kept_count: int, live_prices: dict) -> dict:
+        """Build cadence, risk limits, and universe visibility summary for the UI snapshot."""
+        cfg = self.cfg
+        return {
+            "total_stocks": len(self.levels_rows),
+            "kept_stocks": kept_count,
+            "dropped_stocks": len(self.levels_rows) - kept_count,
+            "eligible_sectors": sum(1 for v in elig.values() if v["eligible"]),
+            "live_prices_count": len(live_prices),
+            "cadence": {
+                "ticks_exits": "Every 1s (WebSocket + 5s fallback)",
+                "market_scan": f"Every {cfg.rescan_minutes}m bar ({cfg.no_entry_before:%H:%M}–{cfg.no_new_entries_after:%H:%M})",
+                "heartbeat_reconcile": f"Every {int(cfg.heartbeat_seconds)}s",
+            },
+            "limits": {
+                "capital_rs": cfg.capital,
+                "risk_per_trade_rs": cfg.risk_per_trade_rs,
+                "notional_cap_rs": round((cfg.capital * cfg.leverage) / max(1, cfg.max_open_positions), 0),
+                "max_open_positions": cfg.max_open_positions,
+                "max_per_sector": cfg.max_positions_per_sector,
+                "max_trades_day": cfg.max_trades_per_day,
+                "daily_loss_limit_rs": cfg.daily_loss_limit_rs,
+            },
+            "external_positions": list(self.orders.external_positions),
+        }
+
+    def _build(self, now, state):
+        """Assemble the full thread-safe JSON snapshot consumed by the web UI."""
+        cfg, link = self.cfg, self.link
+        banners = self._build_banners(state)
+        elig = sector_eligibility(self.levels_rows, cfg.min_members_per_sector) if self.levels_rows else {}
+        kept_count = sum(1 for r in self.levels_rows if r["kept"] and elig.get(r["sector"], {}).get("eligible", False))
+
+        live_prices = self.feed.snapshot_prices()
+        pos_rows, today_sum, closed_list, today_mode = self._build_positions_and_today(live_prices)
+        sigs_list, sigs_summary = self._build_signals_summary(now)
+        stock_reasons = self._build_stock_reasons(elig, live_prices, sigs_list)
 
         all_feed = self.store.feed_newest_first()
         t = time.time()
-        if str(self.busy).startswith("Dry run"):
-            s_line = "Dry run replay in progress (0 real orders) — Do NOT press START until replay finishes."
-        elif state == "idle" and self._view_source == "dryrun" and self.dryrun_summary and not self.session:
-            ds = self.dryrun_summary
-            s_line = (
-                f"Dry run loaded for {ds['day']} ({ds.get('start_time', '09:15')}–{ds.get('end_time', '15:15')}) "
-                f"with '{ds.get('strategy')}'. Inspect signals, simulated trades & P&L below, or press START for live paper session."
-            )
-        else:
-            s_line = state_line(state, cfg)
         return {
             "now_epoch": t,
             "now": now.strftime("%a %d %b %Y, %H:%M:%S"),
             "state": state,
-            "state_line": s_line,
+            "state_line": self._build_state_line(state),
             "busy": self.busy,
             "refusal": self.refusal,
             "session": None if not self.session else {
@@ -1176,25 +1396,7 @@ class Controller:
             "activity_total": len(all_feed),
             "phases": self.phases,
             "strategy": cfg.strategy_name,
-            "universe": {
-                "total": len(self.levels_rows),
-                "kept": kept_count,
-                "dropped": len(self.levels_rows) - kept_count,
-                "eligible_sectors": sum(1 for v in elig.values() if v["eligible"]),
-                "sectors": elig,
-                "rows": [
-                    {
-                        **r,
-                        "sector_eligible": elig.get(r["sector"], {}).get("eligible", False),
-                        "effective_kept": bool(r["kept"] and elig.get(r["sector"], {}).get("eligible", False)),
-                        "effective_reason": r["drop_reason"] if not r["kept"] else (
-                            "" if elig.get(r["sector"], {}).get("eligible", False)
-                            else f"Sector < {cfg.min_members_per_sector} kept"
-                        ),
-                    }
-                    for r in self.levels_rows
-                ],
-            },
+            "universe": self._build_universe_snapshot(elig, kept_count),
             "market_view": self.market_view,
             "stock_reasons": stock_reasons,
             "signals": sigs_list,
@@ -1214,28 +1416,7 @@ class Controller:
                 "checked_at": self.orders.last_reconcile_at,
             },
             "strategy_info": strategy_meta_dict(cfg, self.strategy_mod, self.strategy, qualification=self.last_qualification),
-            "visibility": {
-                "total_stocks": len(self.levels_rows),
-                "kept_stocks": kept_count,
-                "dropped_stocks": len(self.levels_rows) - kept_count,
-                "eligible_sectors": sum(1 for v in elig.values() if v["eligible"]),
-                "live_prices_count": len(live_prices),
-                "cadence": {
-                    "ticks_exits": "Every 1s (WebSocket + 5s fallback)",
-                    "market_scan": f"Every {cfg.rescan_minutes}m bar ({cfg.no_entry_before:%H:%M}–{cfg.no_new_entries_after:%H:%M})",
-                    "heartbeat_reconcile": f"Every {int(cfg.heartbeat_seconds)}s",
-                },
-                "limits": {
-                    "capital_rs": cfg.capital,
-                    "risk_per_trade_rs": cfg.risk_per_trade_rs,
-                    "notional_cap_rs": round((cfg.capital * cfg.leverage) / max(1, cfg.max_open_positions), 0),
-                    "max_open_positions": cfg.max_open_positions,
-                    "max_per_sector": cfg.max_positions_per_sector,
-                    "max_trades_day": cfg.max_trades_per_day,
-                    "daily_loss_limit_rs": cfg.daily_loss_limit_rs,
-                },
-                "external_positions": list(self.orders.external_positions),
-            },
+            "visibility": self._build_visibility_snapshot(elig, kept_count, live_prices),
             "s3": {
                 "configured": cfg.has_s3,
                 "bucket": cfg.s3_bucket,

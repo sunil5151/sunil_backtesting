@@ -136,17 +136,25 @@ AI_BUILDER_PROMPT = """Build or verify an intraday Python strategy for the intra
 CTX_PARAMETERS_DOC = [
     {"name": "ctx.now", "type": "datetime", "desc": "Bar close IST datetime (e.g. 2026-11-11 10:25:00)"},
     {"name": "ctx.regime", "type": "str", "desc": "'TREND_UP', 'TREND_DOWN', or 'CHOPPY' (NIFTY 2-bar confirmed)"},
+    {"name": "ctx.raw_regime", "type": "str", "desc": "Unlagged Bar-1 NIFTY regime before 2-bar confirmation"},
+    {"name": "ctx.adx_14", "type": "float | None", "desc": "NIFTY 5m ADX(14) computed by regime engine"},
     {"name": "ctx.sector", "type": "str", "desc": "Stock sector name (e.g. 'Metal', 'Auto', 'Bank')"},
     {"name": "ctx.sector_rank", "type": "int", "desc": "Sector rank vs NIFTY today (1 = strongest)"},
     {"name": "ctx.sector_bias", "type": "int", "desc": "+1 (STRONG), -1 (WEAK), 0 (NEUTRAL)"},
+    {"name": "ctx.sector_rs_pct", "type": "float | None", "desc": "Sector median return % minus NIFTY % (e.g. +1.54, -2.16)"},
     {"name": "ctx.pdh / pdl / pdc", "type": "float", "desc": "Previous Day High, Low, and Close (Rs)"},
     {"name": "ctx.vwap", "type": "float", "desc": "Stock intraday session VWAP from today's 5m bars (Rs)"},
     {"name": "ctx.atr", "type": "float", "desc": "14-day Daily Average True Range (Rs)"},
+    {"name": "ctx.atr_5m", "type": "float", "desc": "5-minute Wilder ATR(14) on closed intraday bars (Rs)"},
     {"name": "ctx.day_open / high / low", "type": "float", "desc": "Today's session open, high, and low (Rs)"},
-    {"name": "ctx.slot_volume_avg", "type": "float", "desc": "5-day average volume for this exact 5m time slot"},
-    {"name": "ctx.rvol", "type": "float", "desc": "Cumulative Relative Volume vs 5-session average at this time"},
+    {"name": "ctx.slot_volume_avg", "type": "float", "desc": "Median volume for this exact 5m time slot across prior sessions"},
+    {"name": "ctx.rvol", "type": "float", "desc": "Cumulative Relative Volume vs prior sessions at this time"},
     {"name": "ctx.ltp", "type": "float", "desc": "Latest traded price (Rs)"},
     {"name": "ctx.traded_today", "type": "bool", "desc": "True if symbol was already signaled/traded today"},
+    {"name": "ctx.open_positions_count", "type": "int", "desc": "Current number of open positions held by engine"},
+    {"name": "ctx.max_open_positions", "type": "int", "desc": "Engine portfolio cap on concurrent open positions"},
+    {"name": "ctx.available_capital", "type": "float", "desc": "Configured trading capital in Rs"},
+    {"name": "ctx.bar_index", "type": "int | None", "desc": "Deterministic 0-based session 5m bar index for cooldowns"},
     {"name": "ctx.has_position(sym)", "type": "bool", "desc": "True if engine already holds an open position in sym"},
 ]
 
@@ -221,30 +229,38 @@ def _make_synthetic_bars(mode: str) -> tuple[pd.DataFrame, Context]:
     if mode == "TREND_UP":
         ctx = Context(
             now=last_ts, regime="TREND_UP", sector="Metal", sector_rank=1, sector_bias=1,
-            pdh=100.0, pdl=95.0, pdc=99.0, vwap=99.5, atr=2.8,
+            pdh=100.9, pdl=95.0, pdc=99.0, vwap=99.5, atr=2.8,
             day_open=99.2, day_high=101.4, day_low=98.5,
             slot_volume_avg=1000.0, rvol=1.8, ltp=101.2, traded_today=False,
+            atr_5m=0.80, raw_regime="TREND_UP", adx_14=28.0, sector_rs_pct=0.85,
+            open_positions_count=0, max_open_positions=3, available_capital=50000.0, bar_index=17,
         )
     elif mode == "TREND_DOWN":
         ctx = Context(
             now=last_ts, regime="TREND_DOWN", sector="Metal", sector_rank=8, sector_bias=-1,
-            pdh=100.0, pdl=95.0, pdc=96.0, vwap=95.4, atr=2.8,
+            pdh=100.0, pdl=94.1, pdc=96.0, vwap=95.4, atr=2.8,
             day_open=95.6, day_high=96.2, day_low=93.6,
             slot_volume_avg=1000.0, rvol=1.8, ltp=93.8, traded_today=False,
+            atr_5m=0.80, raw_regime="TREND_DOWN", adx_14=28.0, sector_rs_pct=-0.85,
+            open_positions_count=0, max_open_positions=3, available_capital=50000.0, bar_index=17,
         )
     elif mode == "CHOPPY":
         ctx = Context(
             now=last_ts, regime="CHOPPY", sector="Metal", sector_rank=1, sector_bias=1,
-            pdh=100.0, pdl=95.0, pdc=99.0, vwap=99.5, atr=2.8,
+            pdh=100.9, pdl=95.0, pdc=99.0, vwap=99.5, atr=2.8,
             day_open=99.2, day_high=101.4, day_low=98.5,
             slot_volume_avg=1000.0, rvol=1.8, ltp=101.2, traded_today=False,
+            atr_5m=0.80, raw_regime="CHOPPY", adx_14=14.0, sector_rs_pct=0.85,
+            open_positions_count=0, max_open_positions=3, available_capital=50000.0, bar_index=17,
         )
     else:
         ctx = Context(
             now=last_ts, regime="TREND_UP", sector="Metal", sector_rank=1, sector_bias=1,
-            pdh=100.0, pdl=95.0, pdc=99.0, vwap=99.5, atr=2.8,
+            pdh=100.2, pdl=95.0, pdc=99.0, vwap=99.5, atr=2.8,
             day_open=99.2, day_high=100.8, day_low=98.5,
             slot_volume_avg=1000.0, rvol=0.4, ltp=100.5, traded_today=False,
+            atr_5m=0.80, raw_regime="TREND_UP", adx_14=28.0, sector_rs_pct=0.85,
+            open_positions_count=0, max_open_positions=3, available_capital=50000.0, bar_index=17,
         )
     return df, ctx
 
@@ -329,8 +345,8 @@ def qualify_strategy_file(cfg, file_rel_path: str | None) -> dict:
 
     if not syntax_ok:
         return {
-            "file": file_rel_path, "name": p.stem, "can_use": True,
-            "status": "WARNING (Soft Gate — Syntax Error Detected)",
+            "file": file_rel_path, "name": p.stem, "can_use": False,
+            "status": "BLOCKED (Syntax Error — Cannot Load)",
             "passed_count": 0, "failed_count": 1, "total_count": 1,
             "checks": q_checks, "strategy_checks": [], "ast_gates": [],
             "summary": f"Syntax error in {file_rel_path}: {syntax_err}",
@@ -350,8 +366,8 @@ def qualify_strategy_file(cfg, file_rel_path: str | None) -> dict:
             "why_failed": f"Could not load Strategy class: {e}",
         })
         return {
-            "file": file_rel_path, "name": p.stem, "can_use": True,
-            "status": "WARNING (Soft Gate — Load Failed)",
+            "file": file_rel_path, "name": p.stem, "can_use": False,
+            "status": "BLOCKED (Load Failed — Cannot Load)",
             "passed_count": sum(1 for c in q_checks if c["passed"]),
             "failed_count": sum(1 for c in q_checks if not c["passed"]),
             "total_count": len(q_checks),
@@ -394,10 +410,11 @@ def qualify_strategy_file(cfg, file_rel_path: str | None) -> dict:
     # Helper to invoke strategy on synthetic test data
     def _run_case(mode_key: str):
         df, ctx = _make_synthetic_bars(mode_key)
+        sym = f"TESTSYM_{mode_key}"
         if has_eval:
-            out = strat.evaluate_signal("TESTSYM", df, ctx)
+            out = strat.evaluate_signal(sym, df, ctx)
             return out.get("signal"), out
-        sig_res = strat.on_bar("TESTSYM", df, ctx)
+        sig_res = strat.on_bar(sym, df, ctx)
         return sig_res, {"signal": sig_res, "checks": [], "reason": (ctx.rejected or {}).get("reason", "")}
 
     # 4. Choppy Market Treatment Test
@@ -479,8 +496,8 @@ def qualify_strategy_file(cfg, file_rel_path: str | None) -> dict:
     strat_checks = list(getattr(mod, "CHECKS_SCHEMA", []) or [])
     if not strat_checks and isinstance(up_out, dict) and up_out.get("checks"):
         strat_checks = [
-            {"step": c["step"], "name": c["name"], "required": c["required"], "code": c.get("code", "")}
-            for c in up_out["checks"]
+            {"step": c.get("step", idx), "name": c["name"], "required": c["required"], "code": c.get("code", "")}
+            for idx, c in enumerate(up_out["checks"], 1)
         ]
     if not strat_checks and ast_gates:
         strat_checks = [

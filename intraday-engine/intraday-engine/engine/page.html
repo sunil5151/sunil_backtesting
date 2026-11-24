@@ -266,9 +266,9 @@
     </section>
   </div>
   <div id="dryrunModal" class="backdrop">
-    <div class="modal" style="width:min(620px, 100%)">
+    <div class="modal" style="width:min(680px, 100%)">
       <div class="modal-h">
-        <b>Dry Run Simulator — Choose Date &amp; Time Window</b>
+        <b>Dry Run Simulator — Choose Date Range &amp; Time Window</b>
         <span class="grow"></span>
         <button class="mini" id="drClose">Close</button>
       </div>
@@ -303,8 +303,10 @@
 const $ = id => document.getElementById(id);
 const IST = "Asia/Kolkata";
 let S = null, fetchedAt = 0, note = "";
-let sigFilter = "ALL", sigQuery = "", reportTimelineOpen = false;
-let socketData = null, socketTab = "socket";
+let sigDay = "ALL", sigFilter = "ALL", sigQuery = "", sigLimit = 250, reportTimelineOpen = false;
+let sigRemote = { key: "", version: -1, total: 0, items: [], loading: false };
+let sigRenderedKey = "";
+let socketData = null, socketTab = "socket", socketSelectedFile = "", socketFeedback = null;
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -327,7 +329,12 @@ async function load() {
 async function postJson(path, body) {
   const r = await fetch(path, { method: "POST", body: JSON.stringify(body || {}),
     headers: { "Content-Type": "application/json", "X-Engine-UI": "1" } });
-  return await r.json();
+  const txt = await r.text();
+  try {
+    return JSON.parse(txt || "{}");
+  } catch (e) {
+    return { ok: false, message: `HTTP ${r.status}: ${txt.slice(0, 200) || r.statusText}` };
+  }
 }
 
 async function act(path, body) {
@@ -428,23 +435,26 @@ function render() {
   if (dr.running) {
     const box = el("div", "drybox running");
     const req = dr.active_req || {};
+    const reqLbl = req.range_label || req.day || "last session";
     box.append(
-      el("b", null, `DRY RUN IN PROGRESS — Date: ${req.day || "last session"} · Window: ${req.start_time || "09:15"}–${req.end_time || "15:15"}`),
+      el("b", null, `DRY RUN IN PROGRESS — Date: ${reqLbl} · Window: ${req.start_time || "09:15"}–${req.end_time || "15:15"}`),
       el("div", "hint", `${s.busy || "Replaying historical 5m candles"} | Protocol: ZERO real orders sent. Do NOT press START while Dry Run is running.`),
     );
     drBan.append(box);
   } else if (dr.summary && !s.session) {
     const ds = dr.summary, rc = ds.report_card || {};
+    const daysCnt = Number(ds.days_count || 1);
+    const daysLbl = daysCnt > 1 ? ` · ${daysCnt} trading days` : "";
     const box = el("div", "drybox");
     const row = el("div", null);
     row.style.display = "flex"; row.style.flexWrap = "wrap"; row.style.alignItems = "center"; row.style.gap = "8px 12px";
     row.append(
       el("span", "tag good", "DRY RUN LOADED"),
-      el("b", null, `${ds.day} (${ds.start_time || "09:15"}–${ds.end_time || "15:15"}) · Strategy: ${ds.strategy || si.name}`),
+      el("b", null, `${ds.day} (${ds.start_time || "09:15"}–${ds.end_time || "15:15"})${daysLbl} · Strategy: ${ds.strategy || si.name}`),
       el("span", "hint", `${ds.bars} bars | ${ds.would_trade} pass / ${ds.rejected} rej | Trades: ${rc.trades_executed ?? 0} (${rc.wins ?? 0}W/${rc.losses ?? 0}L) | Net: ₹${Number(rc.net_pnl || 0).toFixed(0)} (${Number(rc.net_r || 0).toFixed(2)}R) | Avg R:R: ${rc.avg_rr_ratio ? "1:" + rc.avg_rr_ratio : "–"}`),
     );
     const sp = el("span", "grow");
-    const btnRe = el("button", "mini", "Pick Date / Re-run");
+    const btnRe = el("button", "mini", "Pick Date Range / Re-run");
     btnRe.onclick = openDryrunModal;
     row.append(sp, btnRe);
     box.append(row);
@@ -643,12 +653,20 @@ function render() {
     }));
   }
 
-  // signals (Phase 3) + Check Breakdown + Filter + R:R + Checks Viewer
+  // signals (Phase 3) + Check Breakdown + Day/Status Filter + Pagination + Checks Viewer
   const sigs = s.signals || [];
   const sigSumObj = s.signals_summary || {};
+  const sigVersion = Number(sigSumObj.version ?? 0);
+  const sigDaysList = Array.isArray(sigSumObj.days) ? sigSumObj.days : [];
+  const sigByDay = Array.isArray(sigSumObj.by_day) ? sigSumObj.by_day : [];
+  if (sigDay !== "ALL" && sigDaysList.length && !sigDaysList.includes(sigDay)) sigDay = "ALL";
   const drSum = (s.dryrun && s.dryrun.summary) ? s.dryrun.summary : null;
+  const isMultiDay = sigDaysList.length > 1 || (drSum && Number(drSum.days_count || 1) > 1);
+  const sigTotalAll = Number(sigSumObj.total ?? sigs.length);
+
   if (drSum) {
-    $("sigSum").textContent = `Dry run ${drSum.day} (${drSum.start_time || "09:15"}–${drSum.end_time || "15:15"}): ${drSum.would_trade} would trade, ${drSum.rejected} rejected (${drSum.bars} bars)`;
+    const dLbl = Number(drSum.days_count || 1) > 1 ? ` [${drSum.days_count}d]` : "";
+    $("sigSum").textContent = `Dry run ${drSum.day}${dLbl} (${drSum.start_time || "09:15"}–${drSum.end_time || "15:15"}): ${drSum.would_trade} would trade, ${drSum.rejected} rejected (${drSum.bars} bars)`;
     $("sigSum").className = "tag " + (drSum.would_trade > 0 ? "good" : "");
   } else if (sigs.length) {
     const wt = sigs.filter(x => x.status === "would trade" || x.status === "would_trade").length;
@@ -666,10 +684,10 @@ function render() {
   sbk.innerHTML = "";
   const fbar = $("sigFilterBar");
 
-  if (sigs.length) {
+  if (sigTotalAll > 0 || sigs.length > 0) {
     const wrap = el("div", "statsbar");
     const addPill = (lbl, val) => { const d = el("div", "statpill"); d.append(el("span", "hint", lbl + " "), el("b", null, val)); wrap.append(d); };
-    addPill("Generated:", `${sigSumObj.total ?? sigs.length} signals (${sigSumObj.would_trade ?? 0} pass / ${sigSumObj.rejected ?? sigs.length} rej across ${sigSumObj.distinct_bars ?? "–"} scans)`);
+    addPill("Generated:", `${sigTotalAll} signals (${sigSumObj.would_trade ?? 0} pass / ${sigSumObj.rejected ?? sigTotalAll} rej across ${sigSumObj.distinct_bars ?? "–"} scans)`);
     addPill("Morning (09:15–11:30):", `${sigSumObj.morning_0915_1130 ?? 0}`);
     addPill("Midday (11:30–13:30):", `${sigSumObj.midday_1130_1330 ?? 0}`);
     addPill("Afternoon (13:30–15:15):", `${sigSumObj.afternoon_1330_1530 ?? 0}`);
@@ -700,16 +718,24 @@ function render() {
     }
 
     fbar.style.display = "";
-    const wtAll = sigs.filter(x => x.status === "would trade" || x.status === "would_trade").length;
-    const errAll = sigs.filter(x => !!(x.error || x.has_error)).length;
-    const rejAll = sigs.length - wtAll;
+    const activeDayRow = sigDay === "ALL" ? null : sigByDay.find(d => d.day === sigDay);
+    const cntAll = activeDayRow ? activeDayRow.total : (sigSumObj.total ?? sigs.length);
+    const cntPass = activeDayRow ? activeDayRow.would_trade : (sigSumObj.would_trade ?? sigs.filter(x => x.status === "would trade" || x.status === "would_trade").length);
+    const cntRej = activeDayRow ? activeDayRow.rejected : (sigSumObj.rejected ?? Math.max(0, cntAll - cntPass));
+    const cntErr = activeDayRow ? activeDayRow.errors : (sigSumObj.errors_count ?? sigs.filter(x => !!(x.error || x.has_error)).length);
     const activeFocused = document.activeElement && document.activeElement.id === "sigSearchInp";
     if (!fbar._init) {
       fbar._init = true;
       fbar._btns = {};
+      const daySel = document.createElement("select");
+      daySel.id = "sigDaySel";
+      daySel.onchange = () => { sigDay = daySel.value || "ALL"; sigLimit = 250; render(); };
+      fbar._daySel = daySel;
+      fbar._dayOptKey = "";
+      fbar.append(daySel);
       const mkBtn = (key, label) => {
         const b = el("button", "chipbtn", label);
-        b.onclick = () => { sigFilter = key; render(); };
+        b.onclick = () => { sigFilter = key; sigLimit = 250; render(); };
         fbar._btns[key] = b;
         fbar.append(b);
       };
@@ -720,21 +746,43 @@ function render() {
       const inp = document.createElement("input");
       inp.id = "sigSearchInp";
       inp.placeholder = "Filter symbol…";
-      inp.oninput = () => { sigQuery = inp.value.trim().toUpperCase(); render(); };
+      inp.oninput = () => { sigQuery = inp.value.trim().toUpperCase(); sigLimit = 250; render(); };
       fbar._inp = inp;
       fbar.append(inp);
     }
-    fbar._btns.ALL.textContent = `All (${sigs.length})`;
-    fbar._btns.PASS.textContent = `Passed (${wtAll})`;
-    fbar._btns.REJ.textContent = `Rejected (${rejAll})`;
-    fbar._btns.ERR.textContent = `Errors (${errAll})`;
+    if (sigByDay.length > 1) {
+      fbar._daySel.style.display = "";
+      const dayOptKey = `${sigTotalAll}|` + sigByDay.map(b => `${b.day}:${b.total}`).join("|");
+      if (fbar._dayOptKey !== dayOptKey) {
+        fbar._dayOptKey = dayOptKey;
+        fbar._daySel.innerHTML = "";
+        const oAll = document.createElement("option");
+        oAll.value = "ALL";
+        oAll.textContent = `All Days (${sigTotalAll})`;
+        fbar._daySel.append(oAll);
+        sigByDay.forEach(b => {
+          const o = document.createElement("option");
+          o.value = b.day;
+          o.textContent = `${b.day} (${b.total} · ${b.would_trade} pass)`;
+          fbar._daySel.append(o);
+        });
+      }
+      fbar._daySel.value = sigDay;
+    } else {
+      fbar._daySel.style.display = "none";
+    }
+    fbar._btns.ALL.textContent = `All (${cntAll})`;
+    fbar._btns.PASS.textContent = `Passed (${cntPass})`;
+    fbar._btns.REJ.textContent = `Rejected (${cntRej})`;
+    fbar._btns.ERR.textContent = `Errors (${cntErr})`;
     for (const [k, b] of Object.entries(fbar._btns)) b.className = "chipbtn" + (sigFilter === k ? " active" : "");
     if (!activeFocused && fbar._inp.value !== sigQuery) fbar._inp.value = sigQuery;
   } else {
     fbar.style.display = "none";
   }
 
-  const filteredSigs = sigs.filter(x => {
+  const filterLocalSigs = list => list.filter(x => {
+    if (sigDay !== "ALL" && x.day !== sigDay) return false;
     const ok = x.status === "would trade" || x.status === "would_trade";
     const isErr = !!(x.error || x.has_error);
     if (sigFilter === "PASS" && !ok) return false;
@@ -744,95 +792,152 @@ function render() {
     return true;
   });
 
-  if (!sigs.length) {
-    fill($("signalsBox"), [el("p", "hint", "No signals yet. Armed stocks are evaluated on each closed 5-minute bar, or click Dry Run (Pick Date/Time).")]);
-  } else if (!filteredSigs.length) {
-    fill($("signalsBox"), [el("p", "hint", "No signals match the selected filter.")]);
+  if (sigTotalAll === 0 && !sigs.length) {
+    if (sigRenderedKey !== "EMPTY") {
+      sigRenderedKey = "EMPTY";
+      fill($("signalsBox"), [el("p", "hint", "No signals yet. Armed stocks are evaluated on each closed 5-minute bar, or click Dry Run (Pick Date/Time).")]);
+    }
   } else {
-    const box = el("div", "scrollbox");
-    const tbl = el("table", "tbl");
-    tbl.innerHTML = "<thead><tr><th>Signal ID</th><th>Bar</th><th>Ready</th><th>Symbol</th><th>Side</th><th class='num'>Qty</th><th class='num'>Entry</th><th class='num'>SL / Tgt &amp; R:R</th><th class='num'>RVOL / Vol</th><th>Verdict &amp; Exact Checks Result</th><th>Dissect</th></tr></thead>";
-    const tb = el("tbody");
-    filteredSigs.forEach(x => {
-      const tr = el("tr");
-      const ok = x.status === "would trade" || x.status === "would_trade";
-      const isErr = !!(x.error || x.has_error);
-      const fmtNum = v => (v != null ? Number(v).toFixed(2) : "–");
-      const rv = (x.rvol != null ? x.rvol.toFixed(2) + "x" : "–") + " / " + (x.slot_mult != null ? x.slot_mult.toFixed(2) + "x" : "–");
-      const tdId = el("td");
-      tdId.append(el("b", null, x.signal_no || "–"));
-      if (x.signal_id || x.duration_ms != null) {
-        const sub = el("div", "hint", `${x.duration_ms != null ? x.duration_ms + "ms" : ""}`);
-        sub.style.margin = "0";
-        if (x.signal_id) sub.title = x.signal_id;
-        tdId.append(sub);
-      }
-      const tdSlTgt = el("td", "num");
-      tdSlTgt.append(document.createTextNode(`${fmtNum(x.stop_loss)} / ${fmtNum(x.target)}`));
-      if (x.rr_ratio != null || x.risk_rs != null) {
-        const rrLine = el("div", "hint",
-          (x.rr_ratio != null ? `R:R 1:${Number(x.rr_ratio).toFixed(2)}` : "") +
-          (x.risk_rs != null ? ` · Risk ₹${Math.round(x.risk_rs)}` : "") +
-          (x.reward_rs != null ? ` → ₹${Math.round(x.reward_rs)}` : "")
-        );
-        rrLine.style.margin = "0";
-        tdSlTgt.append(rrLine);
-      }
-      tr.append(
-        tdId,
-        el("td", null, x.bar_time || "–"),
-        el("td", null, x.ready_time || "–"),
-        el("td", null, x.symbol + (x.mode === "dryrun" ? " (dry)" : "")),
-        el("td", null, x.side || "–"),
-        el("td", "num", x.qty != null ? String(x.qty) : "–"),
-        el("td", "num", fmtNum(x.entry_price)),
-        tdSlTgt,
-        el("td", "num", rv),
-      );
-      const tdV = el("td");
-      const scoreTxt = (x.passed_checks != null && x.total_checks) ? ` (${x.passed_checks}/${x.total_checks})` : "";
-      if (isErr) {
-        tdV.append(el("span", "tag bad", "CODE ERROR" + scoreTxt));
+    const needRemote = (sigTotalAll > sigs.length) || (sigDay !== "ALL");
+    const reqKey = `${sigVersion}|${sigDay}|${sigFilter}|${sigQuery}|${sigLimit}`;
+    let rowsToShow = [];
+    let matchTotal = 0;
+    let remoteReady = false;
+    if (needRemote) {
+      if (sigRemote.key === reqKey) {
+        rowsToShow = sigRemote.items;
+        matchTotal = sigRemote.total;
+        remoteReady = true;
       } else {
-        tdV.append(el("span", "tag " + (ok ? "good" : "bad"), (ok ? "WOULD TRADE" : "REJECTED") + scoreTxt));
+        if (!sigRemote.loading) fetchSignalsPage(reqKey, sigDay, sigFilter, sigQuery, sigLimit);
+        rowsToShow = filterLocalSigs(sigs);
+        matchTotal = rowsToShow.length;
       }
-      if (x.error) {
-        const errDiv = el("div", "bad", "Error: " + x.error);
-        errDiv.style.fontSize = "12px"; errDiv.style.marginTop = "2px";
-        tdV.append(errDiv);
-      }
-      if (x.failed_reasons && x.failed_reasons.length) {
-        x.failed_reasons.forEach(fr => {
-          const line = el("div", "hint", "• " + fr);
-          line.style.margin = "2px 0 0";
-          tdV.append(line);
+    } else {
+      rowsToShow = filterLocalSigs(sigs);
+      matchTotal = rowsToShow.length;
+      remoteReady = true;
+    }
+
+    const targetRenderKey = `${needRemote ? "R" : "L"}|${reqKey}|${remoteReady ? "1" : "0"}|${sigRemote.loading ? "1" : "0"}|${rowsToShow.length}|${matchTotal}|${isMultiDay ? "M" : "S"}`;
+    if (sigRenderedKey !== targetRenderKey) {
+      sigRenderedKey = targetRenderKey;
+      if (!rowsToShow.length) {
+        const msg = (needRemote && !remoteReady) ? "Loading matching signals…" : "No signals match the selected filter.";
+        fill($("signalsBox"), [el("p", "hint", msg)]);
+      } else {
+        const box = el("div", "scrollbox");
+        const tbl = el("table", "tbl");
+        tbl.innerHTML = "<thead><tr><th>Signal ID</th><th>Bar</th><th>Ready</th><th>Symbol</th><th>Side</th><th class='num'>Qty</th><th class='num'>Entry</th><th class='num'>SL / Tgt &amp; R:R</th><th class='num'>RVOL / Vol</th><th>Verdict &amp; Exact Checks Result</th><th>Dissect</th></tr></thead>";
+        const tb = el("tbody");
+        rowsToShow.forEach(x => {
+          const tr = el("tr");
+          const ok = x.status === "would trade" || x.status === "would_trade";
+          const isErr = !!(x.error || x.has_error);
+          const fmtNum = v => (v != null ? Number(v).toFixed(2) : "–");
+          const rv = (x.rvol != null ? x.rvol.toFixed(2) + "x" : "–") + " / " + (x.slot_mult != null ? x.slot_mult.toFixed(2) + "x" : "–");
+          const tdId = el("td");
+          tdId.append(el("b", null, x.signal_no || "–"));
+          if (x.signal_id || x.duration_ms != null) {
+            const sub = el("div", "hint", `${x.duration_ms != null ? x.duration_ms + "ms" : ""}`);
+            sub.style.margin = "0";
+            if (x.signal_id) sub.title = x.signal_id;
+            tdId.append(sub);
+          }
+          const tdBar = el("td");
+          tdBar.append(document.createTextNode(x.bar_time || "–"));
+          if (isMultiDay && x.day) {
+            const dSub = el("div", "hint", x.day);
+            dSub.style.margin = "0";
+            tdBar.append(dSub);
+          }
+          const tdSlTgt = el("td", "num");
+          tdSlTgt.append(document.createTextNode(`${fmtNum(x.stop_loss)} / ${fmtNum(x.target)}`));
+          if (x.rr_ratio != null || x.risk_rs != null) {
+            const rrLine = el("div", "hint",
+              (x.rr_ratio != null ? `R:R 1:${Number(x.rr_ratio).toFixed(2)}` : "") +
+              (x.risk_rs != null ? ` · Risk ₹${Math.round(x.risk_rs)}` : "") +
+              (x.reward_rs != null ? ` → ₹${Math.round(x.reward_rs)}` : "")
+            );
+            rrLine.style.margin = "0";
+            tdSlTgt.append(rrLine);
+          }
+          tr.append(
+            tdId,
+            tdBar,
+            el("td", null, x.ready_time || "–"),
+            el("td", null, x.symbol + (x.mode === "dryrun" ? " (dry)" : "")),
+            el("td", null, x.side || "–"),
+            el("td", "num", x.qty != null ? String(x.qty) : "–"),
+            el("td", "num", fmtNum(x.entry_price)),
+            tdSlTgt,
+            el("td", "num", rv),
+          );
+          const tdV = el("td");
+          const scoreTxt = (x.passed_checks != null && x.total_checks) ? ` (${x.passed_checks}/${x.total_checks})` : "";
+          if (isErr) {
+            tdV.append(el("span", "tag bad", "CODE ERROR" + scoreTxt));
+          } else {
+            tdV.append(el("span", "tag " + (ok ? "good" : "bad"), (ok ? "WOULD TRADE" : "REJECTED") + scoreTxt));
+          }
+          if (x.error) {
+            const errDiv = el("div", "bad", "Error: " + x.error);
+            errDiv.style.fontSize = "12px"; errDiv.style.marginTop = "2px";
+            tdV.append(errDiv);
+          }
+          if (x.failed_reasons && x.failed_reasons.length) {
+            x.failed_reasons.forEach(fr => {
+              const line = el("div", "hint", "• " + fr);
+              line.style.margin = "2px 0 0";
+              tdV.append(line);
+            });
+          } else if (x.reason) {
+            tdV.append(" ", el("span", "hint", x.reason));
+          }
+          tr.append(tdV);
+          const tdAct = el("td");
+          const btnChk = el("button", "mini", `Checks${scoreTxt}`);
+          btnChk.onclick = () => openSignalChecksModal(x);
+          tdAct.append(btnChk);
+          if (x.scan_file) {
+            const b = el("button", "mini", "Scan (S3)");
+            b.style.marginLeft = "4px";
+            b.onclick = () => openS3Scan(x.day, x.scan_file, x.signal_no);
+            tdAct.append(b);
+          }
+          tr.append(tdAct);
+          tb.append(tr);
         });
-      } else if (x.reason) {
-        tdV.append(" ", el("span", "hint", x.reason));
+        tbl.append(tb);
+        box.append(tbl);
+
+        const parts = [box];
+        if (needRemote) {
+          const foot = el("div", "filterbar");
+          foot.style.marginBottom = "0";
+          const lbl = remoteReady
+            ? `Showing ${rowsToShow.length} of ${matchTotal} matching signals`
+            : `Showing ${rowsToShow.length} preview rows (fetching full day/range…)`;
+          foot.append(el("span", "hint", lbl));
+          if (remoteReady && matchTotal > rowsToShow.length) {
+            const btnMore = el("button", "mini", "Load More (+250)");
+            btnMore.onclick = () => { sigLimit += 250; render(); };
+            const btnAll = el("button", "mini", `Show All (${Math.min(2000, matchTotal)})`);
+            btnAll.onclick = () => { sigLimit = Math.min(2000, matchTotal); render(); };
+            foot.append(btnMore, btnAll);
+          }
+          parts.push(foot);
+        }
+        fill($("signalsBox"), parts);
       }
-      tr.append(tdV);
-      const tdAct = el("td");
-      const btnChk = el("button", "mini", `Checks${scoreTxt}`);
-      btnChk.onclick = () => openSignalChecksModal(x);
-      tdAct.append(btnChk);
-      if (x.scan_file) {
-        const b = el("button", "mini", "Scan (S3)");
-        b.style.marginLeft = "4px";
-        b.onclick = () => openS3Scan(x.day, x.scan_file, x.signal_no);
-        tdAct.append(b);
-      }
-      tr.append(tdAct);
-      tb.append(tr);
-    });
-    tbl.append(tb);
-    box.append(tbl);
-    fill($("signalsBox"), [box]);
+    }
   }
 
   // positions & today (Phase 4 + Dry Run simulated trades)
   const pos = s.positions || [];
   const td = s.today || { trades_taken: 0, max_trades: 6, trades_left: 6, realized_pnl: 0, open_mtm: 0, costs: 0, net_pnl: 0, net_r: 0, loss_limit_rs: 1500, loss_limit_hit: false, closed: [], mode: "live" };
   const isDryView = td.mode === "dryrun";
+  const isMultiDry = isDryView && ((drSum && Number(drSum.days_count || 1) > 1) || isMultiDay);
   const rec = s.reconcile || { mismatches: [] };
   $("posSum").textContent = pos.length + " open" + (isDryView ? " (DRY RUN)" : "") + (rec.mismatches.length ? " · MISMATCH" : "");
   $("posSum").className = "tag " + (rec.mismatches.length ? "bad" : (pos.length ? "good" : ""));
@@ -851,8 +956,9 @@ function render() {
         ab.onclick = () => openTradeAnalysisModal(p);
         tdAna.append(ab);
       } else tdAna.append(el("span", "hint", "Live"));
+      const dayTag = (isMultiDry && p.day) ? ` [${p.day}]` : "";
       tr.append(
-        el("td", null, p.symbol + (p.bar_time ? ` (${p.bar_time})` : "")),
+        el("td", null, p.symbol + dayTag + (p.bar_time ? ` (${p.bar_time})` : "")),
         el("td", null, p.side),
         el("td", "num", String(p.qty)),
         el("td", "num", Number(p.entry_price).toFixed(2)),
@@ -901,11 +1007,12 @@ function render() {
         ab.onclick = () => openTradeAnalysisModal(c);
         tdAn.append(ab);
       } else tdAn.append(el("span", "hint", "–"));
+      const tmPrefix = (isMultiDry && c.day) ? `${c.day} ` : "";
       tr.append(
         el("td", null, c.symbol),
         el("td", null, c.side),
         el("td", "num", String(c.qty)),
-        el("td", null, `${c.bar_time || "–"}→${c.exit_time || "–"}`),
+        el("td", null, `${tmPrefix}${c.bar_time || "–"}→${c.exit_time || "–"}`),
         el("td", "num", `${Number(c.entry_price).toFixed(1)}→${c.exit_price != null ? Number(c.exit_price).toFixed(1) : "–"}`),
         el("td", "num", c.rr_ratio != null ? "1:" + Number(c.rr_ratio).toFixed(2) : "–"),
         el("td", null, c.exit_reason + (c.stale_flag ? " (stale)" : "")),
@@ -932,16 +1039,55 @@ function render() {
     fill(repBox, [h]);
   } else {
     const rc = drSum.report_card;
-    $("repTag").textContent = `${rc.day} (${rc.start_time}–${rc.end_time}) · ${rc.strategy_name}`;
+    const daysCnt = Number(rc.days_count || 1);
+    $("repTag").textContent = `${rc.day}${daysCnt > 1 ? ` · ${daysCnt}d` : ""} (${rc.start_time}–${rc.end_time}) · ${rc.strategy_name}`;
     $("repTag").className = "tag " + (rc.net_pnl > 0 ? "good" : (rc.net_pnl < 0 ? "bad" : ""));
     const rMeters = el("div", "meters");
+    const dayWlTxt = daysCnt > 1 ? ` · ${rc.trading_days_profitable ?? 0}G/${rc.trading_days_loss ?? 0}R days` : "";
     rMeters.append(
       mkM("Signals Funnel", `${rc.signals_passed} / ${rc.signals_generated}`, `${rc.signals_rejected} rejected · ${rc.bars_replayed} bars (${rc.prefilter_kept}/${rc.universe_total} stocks)`, ""),
-      mkM("Trades Executed", `${rc.trades_executed}`, `${rc.closed_trades} closed (${rc.wins}W / ${rc.losses}L · ${rc.win_rate_pct}% win)`, ""),
+      mkM("Trades Executed", `${rc.trades_executed}`, `${rc.closed_trades} closed (${rc.wins}W / ${rc.losses}L · ${rc.win_rate_pct}% win)${dayWlTxt}`, ""),
       mkM("Planned Avg R:R", rc.avg_rr_ratio ? `1:${rc.avg_rr_ratio}` : "–", `Open: ${rc.open_trades} | Net ${rc.net_r >= 0 ? "+" : ""}${rc.net_r}R`, ""),
       mkM("Simulated Net P&L", `₹${rc.net_pnl >= 0 ? "+" : ""}${Number(rc.net_pnl).toFixed(2)}`, `Realised ₹${Number(rc.realized_pnl).toFixed(0)} · Cost ₹${Number(rc.costs).toFixed(0)}`, rc.net_pnl < 0 ? "bad" : ""),
     );
     const repParts = [rMeters];
+    const perDay = Array.isArray(drSum.per_day) ? drSum.per_day : [];
+    if (perDay.length > 1) {
+      repParts.push(el("h2", null, `Day-by-Day Breakdown (${perDay.length} trading days)`));
+      const dBox = el("div", "scrollbox");
+      const dTbl = el("table", "tbl");
+      dTbl.innerHTML = "<thead><tr><th>Date</th><th class='num'>Bars</th><th class='num'>Signals</th><th class='num'>Pass</th><th class='num'>Rej</th><th class='num'>Trades</th><th class='num'>W/L</th><th class='num'>Win%</th><th class='num'>Net P&amp;L</th><th class='num'>Net R</th><th class='num'>Costs</th><th>Inspect</th></tr></thead>";
+      const dTb = el("tbody");
+      perDay.forEach(d => {
+        const tr = el("tr");
+        const tdAct = el("td");
+        const bSig = el("button", "mini", "Signals");
+        bSig.onclick = () => {
+          sigDay = d.day; sigFilter = "ALL"; sigLimit = 250; render();
+          $("signalsBox").scrollIntoView({ behavior: "smooth", block: "nearest" });
+        };
+        const bS3 = el("button", "mini", "S3");
+        bS3.style.marginLeft = "4px";
+        bS3.onclick = () => openS3Folder(d.day);
+        tdAct.append(bSig, bS3);
+        tr.append(
+          el("td", null, d.day),
+          el("td", "num", String(d.bars)),
+          el("td", "num", String(d.signals)),
+          el("td", "num", String(d.would_trade)),
+          el("td", "num", String(d.rejected)),
+          el("td", "num", String(d.trades)),
+          el("td", "num", `${d.wins}W/${d.losses}L`),
+          el("td", "num", `${Number(d.win_rate_pct || 0).toFixed(1)}%`),
+          el("td", "num " + (d.net_pnl > 0 ? "good" : (d.net_pnl < 0 ? "bad" : "")), `₹${d.net_pnl >= 0 ? "+" : ""}${Number(d.net_pnl).toFixed(2)}`),
+          el("td", "num " + (d.net_r > 0 ? "good" : (d.net_r < 0 ? "bad" : "")), `${d.net_r >= 0 ? "+" : ""}${Number(d.net_r).toFixed(2)}R`),
+          el("td", "num", `₹${Number(d.costs || 0).toFixed(0)}`),
+          tdAct,
+        );
+        dTb.append(tr);
+      });
+      dTbl.append(dTb); dBox.append(dTbl); repParts.push(dBox);
+    }
     const det = document.createElement("details");
     det.open = reportTimelineOpen;
     det.ontoggle = () => { reportTimelineOpen = det.open; };
@@ -950,14 +1096,16 @@ function render() {
     sum.textContent = `Bar-by-Bar Simulation Timeline (${tl.length} bars in window ${rc.start_time}–${rc.end_time})`;
     det.append(sum);
     if (tl.length) {
+      const isMultiTl = daysCnt > 1 || tl.some(t => !!t.day);
       const scb = el("div", "scrollbox");
       const ttbl = el("table", "tbl");
       ttbl.innerHTML = "<thead><tr><th>Bar Close</th><th>Regime</th><th class='num'>NIFTY %</th><th class='num'>Armed</th><th class='num'>Signals</th><th class='num'>Passed</th><th class='num'>Open Pos</th><th class='num'>Closed</th></tr></thead>";
       const ttb = el("tbody");
       tl.forEach(t => {
         const tr = el("tr");
+        const barLbl = (isMultiTl && t.day && daysCnt > 1) ? `${t.day} ${t.bar_time}` : t.bar_time;
         tr.append(
-          el("td", null, t.bar_time),
+          el("td", null, barLbl),
           el("td", null, t.regime),
           el("td", "num", t.nifty_pct != null ? (t.nifty_pct >= 0 ? "+" : "") + t.nifty_pct.toFixed(2) + "%" : "–"),
           el("td", "num", String(t.armed_count)),
@@ -1002,6 +1150,47 @@ $("autoTime").onchange = saveAuto;
 
 function cfgText(v) { return v || "Every 5m"; }
 
+async function fetchSignalsPage(reqKey, dayVal, stVal, qVal, limVal) {
+  sigRemote.loading = true;
+  try {
+    const p = new URLSearchParams();
+    if (dayVal && dayVal !== "ALL") p.set("day", dayVal);
+    p.set("status", stVal || "ALL");
+    if (qVal) p.set("q", qVal);
+    p.set("limit", String(limVal || 250));
+    p.set("offset", "0");
+    const r = await fetch("/api/signals?" + p.toString(), { cache: "no-store" });
+    if (r.ok) {
+      const j = await r.json();
+      sigRemote = {
+        key: reqKey,
+        version: Number(j.version ?? -1),
+        total: Number(j.total ?? 0),
+        items: Array.isArray(j.items) ? j.items : [],
+        loading: false,
+        error: false,
+      };
+    } else {
+      sigRemote = { key: reqKey, version: -1, total: 0, items: [], loading: false, error: true };
+    }
+  } catch (_) {
+    sigRemote = { key: reqKey, version: -1, total: 0, items: [], loading: false, error: true };
+  }
+  if (S) render();
+}
+
+function addCalendarDays(isoDate, deltaDays) {
+  const dt = new Date(isoDate + "T12:00:00Z");
+  dt.setUTCDate(dt.getUTCDate() + deltaDays);
+  return dt.toISOString().slice(0, 10);
+}
+
+function diffCalendarDays(startIso, endIso) {
+  const a = new Date(startIso + "T12:00:00Z").getTime();
+  const b = new Date(endIso + "T12:00:00Z").getTime();
+  return Math.round((b - a) / 86400000);
+}
+
 function fallbackDryrunOptions() {
   const days = [];
   const seen = new Set();
@@ -1011,7 +1200,7 @@ function fallbackDryrunOptions() {
     days.push(mvDay);
   }
   const nowMs = Date.now();
-  for (let i = 0; i < 25 && days.length < 10; i++) {
+  for (let i = 0; i < 35 && days.length < 15; i++) {
     const dMs = nowMs - i * 86400000;
     const dStr = istDay(dMs);
     const wd = new Date(dStr + "T12:00:00+05:30").getDay();
@@ -1021,9 +1210,13 @@ function fallbackDryrunOptions() {
     }
   }
   days.sort().reverse();
+  const defDay = days[0] || istDay(nowMs);
   return {
     days: days,
-    default_day: days[0] || istDay(nowMs),
+    default_day: defDay,
+    default_start_date: defDay,
+    default_end_date: defDay,
+    max_range_days: 31,
     default_start_time: (S && S.times && S.times.open) || "09:15",
     default_end_time: "15:30",
     preset_times: ["09:15", "09:30", "10:00", "10:30", "11:00", "12:00", "13:00", "14:00"],
@@ -1048,7 +1241,7 @@ async function openDryrunModal() {
     const pbox = el("div", "minbox");
     pbox.append(
       el("b", null, "Dry Run Protocol (How it works): "),
-      el("span", null, "1) Pick a trading Date & Time window -> 2) Press Start Dry Run Replay (DO NOT press live START) -> 3) Engine replays historical 5m bars, opens simulated paper positions when signals pass, runs +1R breakeven / SL / Target / 14:55 Square-off exits, and prints Net P&L + R:R + What happened vs What should have happened. Zero broker orders.")
+      el("span", null, "1) Pick a single Date or Date Range (From Date -> To Date) & Time window -> 2) Press Start Dry Run Replay (DO NOT press live START) -> 3) Engine replays historical 5m bars day-by-day, resets daily risk/cooldowns per session, runs +1R breakeven / SL / Target / Square-off exits, and aggregates Net P&L + R:R + per-day breakdown. Zero broker orders.")
     );
     body.append(pbox);
     if (si.unplugged) {
@@ -1059,18 +1252,19 @@ async function openDryrunModal() {
       body.append(el("p", "hint", `Active Strategy in Socket: ${si.name || "–"} (${si.file || "–"})`));
     }
 
-    const row = el("div", "formrow");
-    const fDay = el("div", "field"); fDay.append(el("label", null, "Recent Trading Day"));
-    const sel = document.createElement("select");
-    (opt.days || []).forEach(d => { const o = document.createElement("option"); o.value = d; o.textContent = d; sel.append(o); });
-    const oCust = document.createElement("option"); oCust.value = "__custom__"; oCust.textContent = "Custom date…"; sel.append(oCust);
-    fDay.append(sel);
+    const defStart = opt.default_start_date || opt.default_day || "";
+    const defEnd = opt.default_end_date || opt.default_day || "";
+    const daysSortedDesc = (opt.days || []).slice().sort().reverse();
+    const maxSpanDays = Number(opt.max_range_days || 31);
 
-    const fDate = el("div", "field"); fDate.append(el("label", null, "Selected Date"));
-    const inpDate = document.createElement("input"); inpDate.type = "date"; inpDate.value = opt.default_day || "";
-    sel.onchange = () => { if (sel.value !== "__custom__") inpDate.value = sel.value; };
-    inpDate.onchange = () => { if ((opt.days || []).includes(inpDate.value)) sel.value = inpDate.value; else sel.value = "__custom__"; };
-    fDate.append(inpDate);
+    const row = el("div", "formrow");
+    const fStart = el("div", "field"); fStart.append(el("label", null, "From Date"));
+    const inpStartDate = document.createElement("input"); inpStartDate.type = "date"; inpStartDate.value = defStart;
+    fStart.append(inpStartDate);
+
+    const fEnd = el("div", "field"); fEnd.append(el("label", null, "To Date"));
+    const inpEndDate = document.createElement("input"); inpEndDate.type = "date"; inpEndDate.value = defEnd;
+    fEnd.append(inpEndDate);
 
     const fSt = el("div", "field"); fSt.append(el("label", null, "Start Time (IST)"));
     const inpSt = document.createElement("input");
@@ -1086,23 +1280,110 @@ async function openDryrunModal() {
     inpEn.value = opt.default_end_time || "15:30";
     fEn.append(inpEn);
 
-    row.append(fDay, fDate, fSt, fEn);
+    row.append(fStart, fEnd, fSt, fEn);
     body.append(row);
+
+    const rangeChips = el("div", "filterbar");
+    rangeChips.append(el("span", "hint", "Quick Range:"));
+    const previewEl = el("div", "hint");
+    previewEl.style.margin = "6px 0 8px";
+    const actRow = el("div", "formrow");
+    const runBtn = el("button", "start", "Start Dry Run Replay");
+
+    const updateRangePreview = () => {
+      const sVal = inpStartDate.value;
+      const eVal = inpEndDate.value;
+      const tSt = inpSt.value || "09:15";
+      const tEn = inpEn.value || "15:30";
+      if (!sVal || !eVal) {
+        previewEl.className = "failbox";
+        previewEl.textContent = "Select both From Date and To Date.";
+        runBtn.disabled = true;
+        return;
+      }
+      if (sVal > eVal) {
+        previewEl.className = "failbox";
+        previewEl.textContent = `Invalid range: From Date (${sVal}) cannot be after To Date (${eVal}).`;
+        runBtn.disabled = true;
+        return;
+      }
+      const diffDays = diffCalendarDays(sVal, eVal);
+      if (diffDays > maxSpanDays) {
+        previewEl.className = "failbox";
+        previewEl.textContent = `Range span is ${diffDays} days (${diffDays + 1} calendar days); max allowed span is ${maxSpanDays} days.`;
+        runBtn.disabled = true;
+        return;
+      }
+      runBtn.disabled = false;
+      previewEl.className = "minbox";
+      if (sVal === eVal) {
+        previewEl.textContent = `Selected: 1 day (${sVal} · ${tSt}–${tEn} IST).`;
+      } else {
+        previewEl.textContent = `Selected range: ${sVal} → ${eVal} (${diffDays + 1} calendar days; weekends/holidays auto-skipped · ${tSt}–${tEn} IST each day).`;
+      }
+    };
+
+    const pickTradingWindow = (nTradingDays, calFallbackOffset) => {
+      const anchor = inpEndDate.value || defEnd;
+      const pool = daysSortedDesc.filter(d => d <= anchor);
+      const slice = (pool.length >= nTradingDays ? pool : daysSortedDesc).slice(0, nTradingDays);
+      if (slice.length >= nTradingDays) {
+        inpEndDate.value = slice[0];
+        inpStartDate.value = slice[slice.length - 1];
+      } else {
+        inpEndDate.value = anchor;
+        inpStartDate.value = addCalendarDays(anchor, calFallbackOffset);
+      }
+      updateRangePreview();
+    };
+    const pickCalendarWindow = calDaysInclusive => {
+      const anchor = inpEndDate.value || defEnd;
+      inpEndDate.value = anchor;
+      inpStartDate.value = addCalendarDays(anchor, -(calDaysInclusive - 1));
+      updateRangePreview();
+    };
+    const mkRangePreset = (label, fn) => {
+      const b = el("button", "chipbtn", label);
+      b.onclick = fn;
+      rangeChips.append(b);
+    };
+    mkRangePreset("1 Day", () => {
+      const anchor = inpEndDate.value || defEnd;
+      inpStartDate.value = anchor;
+      inpEndDate.value = anchor;
+      updateRangePreview();
+    });
+    mkRangePreset("5 Trading Days", () => pickTradingWindow(5, -6));
+    mkRangePreset("7 Days", () => pickCalendarWindow(7));
+    mkRangePreset("7 Trading Days", () => pickTradingWindow(7, -9));
+    mkRangePreset("14 Days", () => pickCalendarWindow(14));
+    body.append(rangeChips);
 
     const chips = el("div", "filterbar");
     chips.append(el("span", "hint", "Quick Start Time:"));
     (opt.preset_times || ["09:15", "09:30", "10:00", "11:00", "13:00"]).forEach(t => {
       const cb = el("button", "chipbtn", t);
-      cb.onclick = () => { inpSt.value = t; };
+      cb.onclick = () => { inpSt.value = t; updateRangePreview(); };
       chips.append(cb);
     });
-    body.append(chips);
+    body.append(chips, previewEl);
 
-    const actRow = el("div", "formrow");
-    const runBtn = el("button", "start", "Start Dry Run Replay");
+    inpStartDate.onchange = updateRangePreview;
+    inpEndDate.onchange = updateRangePreview;
+    inpSt.onchange = updateRangePreview;
+    inpEn.onchange = updateRangePreview;
+    updateRangePreview();
+
     runBtn.onclick = async () => {
+      if (runBtn.disabled) return;
       $("dryrunModal").classList.remove("open");
-      await act("/api/dryrun", { day: inpDate.value, start_time: inpSt.value, end_time: inpEn.value });
+      await act("/api/dryrun", {
+        start_date: inpStartDate.value,
+        end_date: inpEndDate.value,
+        day: inpEndDate.value,
+        start_time: inpSt.value,
+        end_time: inpEn.value,
+      });
     };
     const cancelBtn = el("button", null, "Cancel");
     cancelBtn.onclick = () => $("dryrunModal").classList.remove("open");
@@ -1180,8 +1461,10 @@ function openTradeAnalysisModal(t) {
   $("stratModal").classList.add("open");
 }
 
-async function openStrategyModal(tab) {
+async function openStrategyModal(tab, opts = {}) {
   if (tab) socketTab = tab;
+  if (opts.feedback !== undefined) socketFeedback = opts.feedback;
+  else if (!opts.keepFeedback) socketFeedback = null;
   $("stratModal").classList.add("open");
   $("stratTitle").textContent = "Strategy Socket Manager, Qualification & Upfront Rules";
   const box = $("stratBody");
@@ -1189,6 +1472,17 @@ async function openStrategyModal(tab) {
   try {
     const r = await fetch("/api/socket/info", { cache: "no-store" });
     socketData = await r.json();
+    const files = (socketData.strategies || []).map(x => x.file);
+    if (opts.selectFile && files.includes(opts.selectFile)) {
+      socketSelectedFile = opts.selectFile;
+    } else if (opts.keepSelection && socketSelectedFile && files.includes(socketSelectedFile)) {
+      // keep current selection
+    } else {
+      socketSelectedFile = socketData.active_file || (files[0] || "");
+    }
+    if (opts.qualification) {
+      socketData.qualification = opts.qualification;
+    }
     renderStrategyModal();
   } catch (e) {
     box.innerHTML = "<p class='hint'>Could not load /api/socket/info.</p>";
@@ -1206,7 +1500,7 @@ function renderStrategyModal() {
   const tabs = el("div", "tabs");
   const mkTab = (id, label) => {
     const b = el("button", "tab" + (socketTab === id ? " active" : ""), label);
-    b.onclick = () => { if (id === "socket") { openStrategyModal("socket"); } else { socketTab = id; renderStrategyModal(); } };
+    b.onclick = () => { if (id === "socket") { openStrategyModal("socket", { keepSelection: true }); } else { socketTab = id; renderStrategyModal(); } };
     tabs.append(b);
   };
   mkTab("socket", "1. Socket, Qualification & AI Check");
@@ -1221,57 +1515,117 @@ function renderStrategyModal() {
       el("div", "hint", q.summary || "Plug any strategy from the dropdown or upload a new .py file in Tab 2.")
     );
     box.append(stBox);
+    if (socketFeedback && socketFeedback.message) {
+      box.append(el("div", socketFeedback.ok ? "minbox" : "failbox", socketFeedback.message));
+    }
 
     const row = el("div", "formrow");
     const fSel = el("div", "field"); fSel.style.flex = "1 1 240px";
     fSel.append(el("label", null, "Available Strategies in strategies/"));
     const sel = document.createElement("select");
+    const selectedVal = socketSelectedFile || d.active_file || ((d.strategies && d.strategies[0]) ? d.strategies[0].file : "");
+    socketSelectedFile = selectedVal;
     (d.strategies || []).forEach(st => {
       const o = document.createElement("option");
       o.value = st.file;
       o.textContent = `${st.file} (${st.name}${st.active ? " · ACTIVE" : ""})`;
-      if (st.file === d.active_file) o.selected = true;
+      if (st.file === selectedVal) o.selected = true;
       sel.append(o);
     });
     fSel.append(sel);
     const btnPlug = el("button", "start mini", "Plug In Selected");
     btnPlug.onclick = async () => {
-      if (!sel.value) return;
-      await postJson("/api/socket/plug", { file: sel.value });
-      await openStrategyModal("socket");
-      await load();
+      const target = sel.value;
+      if (!target) return;
+      socketSelectedFile = target;
+      btnPlug.disabled = true;
+      try {
+        const res = await postJson("/api/socket/plug", { file: target });
+        if (res.ok) {
+          await openStrategyModal("socket", {
+            selectFile: target,
+            qualification: res.qualification,
+            feedback: { ok: true, message: res.message || `Plugged ${target}.` },
+          });
+          await load();
+        } else {
+          socketFeedback = { ok: false, message: res.message || `Failed to plug ${target}.` };
+          if (res.qualification) socketData.qualification = res.qualification;
+          renderStrategyModal();
+        }
+      } catch (e) {
+        socketFeedback = { ok: false, message: `Error plugging ${target}: ${e && e.message ? e.message : "Request failed"}` };
+        renderStrategyModal();
+      } finally {
+        btnPlug.disabled = false;
+      }
     };
     const btnUnplug = el("button", "stop mini", "Unplug / Remove Active");
     btnUnplug.disabled = !d.active_file;
     btnUnplug.onclick = async () => {
-      await postJson("/api/socket/unplug", {});
-      await openStrategyModal("socket");
-      await load();
+      btnUnplug.disabled = true;
+      try {
+        const res = await postJson("/api/socket/unplug", {});
+        await openStrategyModal("socket", {
+          feedback: { ok: !!res.ok, message: res.message || "Unplugged." },
+        });
+        await load();
+      } catch (e) {
+        socketFeedback = { ok: false, message: `Error unplugging: ${e && e.message ? e.message : "Request failed"}` };
+        renderStrategyModal();
+      } finally {
+        btnUnplug.disabled = !d.active_file;
+      }
     };
     const btnQual = el("button", "mini", "Run Qualification Test");
     btnQual.onclick = async () => {
       const target = sel.value || d.active_file;
       if (!target) return;
-      const res = await postJson("/api/socket/qualify", { file: target });
-      if (res.qualification) socketData.qualification = res.qualification;
-      renderStrategyModal();
+      socketSelectedFile = target;
+      btnQual.disabled = true;
+      try {
+        const res = await postJson("/api/socket/qualify", { file: target });
+        if (res.qualification) socketData.qualification = res.qualification;
+        socketFeedback = {
+          ok: res.ok !== false && (!res.qualification || res.qualification.can_use !== false),
+          message: (res.qualification && res.qualification.summary) || res.message || `Qualified ${target}.`,
+        };
+        renderStrategyModal();
+      } catch (e) {
+        socketFeedback = { ok: false, message: `Qualification error: ${e && e.message ? e.message : "Request failed"}` };
+        renderStrategyModal();
+      } finally {
+        btnQual.disabled = false;
+      }
     };
     const btnDel = el("button", "mini", "Delete Selected File");
     const updDel = () => { btnDel.disabled = !sel.value || sel.value.endsWith("pdh_breakout.py"); };
     updDel();
-    sel.onchange = updDel;
+    sel.onchange = () => { socketSelectedFile = sel.value; socketFeedback = null; updDel(); };
     btnDel.onclick = async () => {
-      if (!sel.value) return;
-      await postJson("/api/socket/delete", { file: sel.value });
-      await openStrategyModal("socket");
-      await load();
+      const target = sel.value;
+      if (!target) return;
+      btnDel.disabled = true;
+      try {
+        const res = await postJson("/api/socket/delete", { file: target });
+        await openStrategyModal("socket", {
+          feedback: { ok: !!res.ok, message: res.message || `Deleted ${target}.` },
+        });
+        await load();
+      } catch (e) {
+        socketFeedback = { ok: false, message: `Error deleting ${target}: ${e && e.message ? e.message : "Request failed"}` };
+        renderStrategyModal();
+      } finally {
+        updDel();
+      }
     };
     row.append(fSel, btnPlug, btnUnplug, btnQual, btnDel);
     box.append(row);
 
     // Qualification Table
     if (q.checks && q.checks.length) {
-      box.append(el("h2", null, `6-Point Qualification Suite (${q.status || "–"} — Soft Gate: Always Runnable)`));
+      const gateLbl = q.can_use === false ? "BLOCKED: Fix Errors Before Plugging" : "Soft Gate: Always Runnable";
+      box.append(el("h2", null, `6-Point Qualification Suite — ${q.file || d.active_file || "–"} (${q.status || "–"} — ${gateLbl})`));
       const kv = el("div", "kvgrid");
       const addKV = (k, v) => { const x = el("div", "kv"); x.append(el("small", null, k), el("b", null, String(v))); kv.append(x); };
       addKV("Market Type", q.market_type || "Undeclared");
@@ -1322,18 +1676,27 @@ function renderStrategyModal() {
     btnAi.onclick = async () => {
       const target = sel.value || d.active_file;
       if (!target) return;
+      socketSelectedFile = target;
       btnAi.disabled = true; btnAi.textContent = "Verifying…";
-      const payload = { file: target, model: inpMod.value.trim() };
-      if (inpKey.value.trim()) payload.api_key = inpKey.value.trim();
-      const res = await postJson("/api/socket/openrouter", payload);
-      btnAi.disabled = false; btnAi.textContent = "Verify with AI Agent";
-      if (res.ok) {
-        socketData.ai_verification = res;
-        renderStrategyModal();
-      } else {
+      try {
+        const payload = { file: target, model: inpMod.value.trim() };
+        if (inpKey.value.trim()) payload.api_key = inpKey.value.trim();
+        const res = await postJson("/api/socket/openrouter", payload);
+        if (res.ok) {
+          socketData.ai_verification = res;
+          if (res.qualification) socketData.qualification = res.qualification;
+          socketFeedback = null;
+          renderStrategyModal();
+        } else {
+          aiOut.innerHTML = "";
+          const eb = el("div", "failbox", res.message || "AI verification failed.");
+          aiOut.append(eb);
+        }
+      } catch (e) {
         aiOut.innerHTML = "";
-        const eb = el("div", "failbox", res.message || "AI verification failed.");
-        aiOut.append(eb);
+        aiOut.append(el("div", "failbox", `AI verification error: ${e && e.message ? e.message : "Request failed"}`));
+      } finally {
+        btnAi.disabled = false; btnAi.textContent = "Verify with AI Agent";
       }
     };
     aiRow.append(fMod, fKey, btnAi);
@@ -1391,17 +1754,28 @@ function renderStrategyModal() {
     const upOut = el("div", null);
     btnUp.onclick = async () => {
       btnUp.disabled = true;
-      const res = await postJson("/api/socket/upload", { filename: inpName.value, code: ta.value, auto_plug: chkPlug.checked });
-      btnUp.disabled = false;
       upOut.innerHTML = "";
-      const mb = el("div", res.ok ? "minbox" : "failbox", res.message || "Done");
-      upOut.append(mb);
-      if (res.ok) {
-        const go = el("button", "mini start", "View Qualification Report in Socket Tab");
-        go.style.marginTop = "6px";
-        go.onclick = () => openStrategyModal("socket");
-        upOut.append(go);
-        await load();
+      try {
+        const res = await postJson("/api/socket/upload", { filename: inpName.value, code: ta.value, auto_plug: chkPlug.checked });
+        const mb = el("div", res.ok ? "minbox" : "failbox", res.message || "Done");
+        upOut.append(mb);
+        if (res.file) {
+          const go = el("button", "mini start", "Inspect Qualification Report in Socket Tab");
+          go.style.marginTop = "6px";
+          go.onclick = () => openStrategyModal("socket", {
+            selectFile: res.file,
+            qualification: res.qualification,
+            feedback: { ok: !!res.ok, message: res.message || "" },
+          });
+          upOut.append(go);
+        }
+        if (res.ok) {
+          await load();
+        }
+      } catch (e) {
+        upOut.append(el("div", "failbox", `Upload error: ${e && e.message ? e.message : "Request failed"}`));
+      } finally {
+        btnUp.disabled = false;
       }
     };
     actRow.append(chkLbl, btnUp);
@@ -1674,7 +2048,7 @@ async function openS3Scan(day, scanFile, focusSignalNo) {
 
     // Part 2A: Immediate Top Priority Stocks
     const allRows = sc.all_stocks_table || [];
-    const topRows = allRows.filter(r => r.priority_group === "TOP_PRIORITY" || ["ARMED", "SHORTLIST", "OUTSIDE_TOP5"].includes(r.stage));
+    const topRows = allRows.filter(r => r.priority_group === "TOP_PRIORITY" || ["ARMED", "SHORTLIST", "OUTSIDE_SHORTLIST", "OUTSIDE_TOP5", "ALREADY_OPEN"].includes(r.stage));
     b.append(el("h2", null, `Part 2A — Immediate Top Priority Stocks (${topRows.length})`));
     if (!topRows.length) {
       b.append(el("p", "hint", "No stocks were near breakout levels / shortlisted in this candle."));
@@ -1707,7 +2081,7 @@ async function openS3Scan(day, scanFile, focusSignalNo) {
     const fbar = el("div", "filterbar");
     const inp = el("input"); inp.placeholder = "Search symbol or sector…";
     const sel = el("select");
-    sel.innerHTML = `<option value=''>All stocks (${allRows.length})</option><option value='TOP_PRIORITY'>Top Priority Only</option><option value='ARMED'>ARMED</option><option value='SHORTLIST'>SHORTLIST</option><option value='OUTSIDE_TOP5'>NEAR LEVEL</option><option value='FAR_FROM_LEVEL'>FAR FROM LEVEL</option><option value='SECTOR_FILTERED'>SECTOR FILTERED</option>`;
+    sel.innerHTML = `<option value=''>All stocks (${allRows.length})</option><option value='TOP_PRIORITY'>Top Priority Only</option><option value='ARMED'>ARMED</option><option value='SHORTLIST'>SHORTLIST</option><option value='ALREADY_OPEN'>ALREADY OPEN</option><option value='TRADED_TODAY'>TRADED TODAY</option><option value='OUTSIDE_SHORTLIST'>NEAR LEVEL</option><option value='OUTSIDE_TOP5'>NEAR LEVEL (LEGACY)</option><option value='FAR_FROM_LEVEL'>FAR FROM LEVEL</option><option value='SECTOR_FILTERED'>SECTOR FILTERED</option><option value='OUTSIDE_ENTRY_WINDOW'>OUTSIDE WINDOW</option>`;
     fbar.append(inp, sel); b.append(fbar);
 
     const sbox = el("div", "scrollbox");
@@ -1718,7 +2092,7 @@ async function openS3Scan(day, scanFile, focusSignalNo) {
       const q = inp.value.trim().toUpperCase();
       const st = sel.value;
       const rows = allRows.filter(r => {
-        const stOk = !st || (st === "TOP_PRIORITY" ? (r.priority_group === "TOP_PRIORITY" || ["ARMED", "SHORTLIST", "OUTSIDE_TOP5"].includes(r.stage)) : r.stage === st);
+        const stOk = !st || (st === "TOP_PRIORITY" ? (r.priority_group === "TOP_PRIORITY" || ["ARMED", "SHORTLIST", "OUTSIDE_SHORTLIST", "OUTSIDE_TOP5", "ALREADY_OPEN"].includes(r.stage)) : r.stage === st);
         const qOk = !q || r.symbol.includes(q) || r.sector.toUpperCase().includes(q);
         return stOk && qOk;
       });
