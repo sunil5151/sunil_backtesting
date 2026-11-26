@@ -131,13 +131,15 @@ def clamp(val: float, lo: float = -1.0, hi: float = 1.0) -> float:
     return float(max(lo, min(hi, val)))
 
 
-def nan_weighted_mean(pairs: list[tuple[float | None, float]]) -> float:
+def nan_weighted_mean(pairs: list[tuple[float | None, float]], min_weight: float = 0.0) -> float:
     num, den = 0.0, 0.0
     for val, w in pairs:
         if val is not None and not pd.isna(val):
             num += float(val) * w
             den += w
-    return round(clamp(num / den), 4) if den > 0 else float("nan")
+    if den <= 0 or den < min_weight:
+        return float("nan")
+    return round(clamp(num / den), 4)
 
 
 def score_to_label(score: float | None) -> str:

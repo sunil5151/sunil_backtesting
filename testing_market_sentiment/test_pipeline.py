@@ -165,3 +165,32 @@ def test_dashboard_output_and_json_nan_cleanliness(tmp_path: Path):
     parsed = json.loads(json_txt)
     assert parsed["allowed_mode"]
     assert len(parsed["sectors"]) == 10
+
+
+def test_news_only_does_not_inflate_weights_or_trigger_trend_long(tmp_path: Path):
+    ctx = _make_ctx(tmp_path)
+    ctx.sector_news_map["FMCG"] = 0.70
+    ctx.stock_news_map[ctx.nifty100_symbols[0]] = 0.80
+    ctx.scored_entries.append({
+        "tag": "20",
+        "name": "LLM Engine: OpenRouter Morning Brief + Sector/Stock News",
+        "pillar": "D. Filings, News & AI NLP",
+        "layer": "nlp",
+        "status": "OK",
+        "score": 0.50,
+        "signal": "BULLISH",
+        "weight": 1.2,
+        "latency_ms": 100.0,
+        "summary": "News only",
+    })
+
+    m21 = importlib.import_module("modules.m21_aggregator_matrix")
+    m21.run(ctx, ctx.module_cfg("21"))
+
+    fmcg_row = ctx.matrix["sec_out_df"].loc[ctx.matrix["sec_out_df"]["sector"] == "FMCG"].iloc[0]
+    stk_row = ctx.matrix["stk_out_df"].loc[ctx.matrix["stk_out_df"]["symbol"] == ctx.nifty100_symbols[0]].iloc[0]
+    assert pd.isna(fmcg_row["composite"])
+    assert pd.isna(stk_row["composite"])
+    assert ctx.matrix["final_score"] == 0.05
+    assert ctx.matrix["allowed_mode"] == "RANGE / SELECTIVE"
+    assert float(ctx.matrix["pillar_df"].iloc[0]["pillar_weight_pct"]) == 10.0

@@ -96,3 +96,13 @@
 - **Change:** Hardened `testing_market_sentiment/modules/m22_output_dashboard.py` Chromium flags (`--no-sandbox`, `--disable-dev-shm-usage`) and `testing_market_sentiment/buildspec.yml` (`shell: bash`, `set -eu`, SSM parameter-store, S3 `YYYY-MM-DD/` + `latest/`); stored `/market-sentiment/{OPENROUTER_API_KEY,FRED_API_KEY}` in SSM `SecureString`, created IAM roles (`MarketSentimentCodeBuildRole`, `MarketSentimentSchedulerRole`), CodeBuild `market-sentiment-0845`, and EventBridge `market-sentiment-0845-ist` (`cron(45 8 ? * MON-FRI *)`, `Asia/Kolkata`).
 - **Result/Error:** Initial build hit `set: Illegal option -o pipefail` in `POST_BUILD`; fixed to `set -eu` + `shell: bash`; retry build `market-sentiment-0845:5231ba4f-3d28-4d6e-8967-fc042d8131f2` `SUCCEEDED` and uploaded `sentiment_dashboard_2026-11-26_22-57-04.png` (`499,145` bytes) + HTML/JSON/CSVs to `s3://sunil-trading-signals/market_sentiment/{2026-11-26,latest}/`.
 - **Next:** Monitor tomorrow's automated `08:45 IST` run in S3, or apply Priority 2 forward-catalyst filter fixes in `m20`/`m21`.
+
+## 2026-11-27 — Fix News Weight Inflation in `m21_aggregator_matrix.py`
+- **Change:** Added `min_weight` guard to `nan_weighted_mean()` in `testing_market_sentiment/shared.py` (called with `min_weight=0.25` in `m21_aggregator_matrix.py`), capped Pillar D at 10% weight when quant pillars A/B/C are absent, and required `has_quant_pillar` for `TREND_LONG`/`TREND_SHORT`.
+- **Result/Error:** `python -m pytest testing_market_sentiment/test_pipeline.py -q` passed (`5 passed in 2.13s`).
+- **Next:** Enable desired quant modules in `testing_market_sentiment/registry.json` or deploy updated pipeline.
+
+## 2026-11-27 — Enable Modules 05–12 in `registry.json`
+- **Change:** Flipped `"enabled"` from `false` to `true` for modules `05` through `12` in `testing_market_sentiment/registry.json`.
+- **Result/Error:** Verified `05`–`12` all `True`; `pytest testing_market_sentiment/test_pipeline.py -q` passed (`5 passed`).
+- **Next:** Run `run_pipeline.py` or trigger AWS CodeBuild if deploying live.

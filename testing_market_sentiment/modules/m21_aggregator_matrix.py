@@ -21,7 +21,7 @@ def build_matrix(ctx: PipelineContext) -> dict[str, Any]:
         for _, r in ctx.eod_sector_base.iterrows():
             sec = str(r["sector"])
             n_sc = ctx.sector_news_map.get(sec, np.nan)
-            comp = nan_weighted_mean([(r["sector_trend"], 0.45), (r["sector_rs"], 0.45), (n_sc, 0.10)])
+            comp = nan_weighted_mean([(r["sector_trend"], 0.45), (r["sector_rs"], 0.45), (n_sc, 0.10)], min_weight=0.25)
             sec_records.append({
                 "sector": sec,
                 "composite": comp,
@@ -37,7 +37,7 @@ def build_matrix(ctx: PipelineContext) -> dict[str, Any]:
             avg_chg = float(np.mean(chgs)) if chgs else np.nan
             tr = float(np.tanh(avg_chg / 1.5)) if pd.notna(avg_chg) else np.nan
             n_sc = ctx.sector_news_map.get(sec, np.nan)
-            comp = nan_weighted_mean([(tr, 0.85), (n_sc, 0.15)])
+            comp = nan_weighted_mean([(tr, 0.85), (n_sc, 0.15)], min_weight=0.25)
             sec_records.append({
                 "sector": sec,
                 "composite": comp,
@@ -65,7 +65,7 @@ def build_matrix(ctx: PipelineContext) -> dict[str, Any]:
         rs = eb.get("stock_rs", np.nan)
         rv = eb.get("rvol_dlv", np.nan)
         n_sc = ctx.stock_news_map.get(sym, np.nan)
-        comp = nan_weighted_mean([(tr, 0.35), (rs, 0.35), (rv, 0.20), (n_sc, 0.10)])
+        comp = nan_weighted_mean([(tr, 0.35), (rs, 0.35), (rv, 0.20), (n_sc, 0.10)], min_weight=0.25)
         stk_records.append({
             "symbol": sym,
             "sector": sec,
@@ -84,12 +84,16 @@ def build_matrix(ctx: PipelineContext) -> dict[str, Any]:
     active_df = pd.DataFrame(ctx.scored_entries)
     pillar_df = pd.DataFrame()
     final_score = 0.0
+    has_quant_pillar = False
     if not active_df.empty:
         active_df = active_df[active_df["score"].notna()].copy()
         if not active_df.empty:
+            has_quant_pillar = bool((~active_df["pillar"].astype(str).str.startswith("D.")).any())
             total_w = float(active_df["weight"].sum())
-            active_df["norm_weight_pct"] = (active_df["weight"] / total_w * 100.0).round(1)
-            active_df["weighted_contrib"] = (active_df["score"] * active_df["weight"] / total_w).round(4)
+            # Cap Pillar D (News/NLP) at 10% decision weight when all quant pillars (A/B/C) are disabled.
+            denom_w = total_w if has_quant_pillar else max(total_w, total_w / 0.10)
+            active_df["norm_weight_pct"] = (active_df["weight"] / denom_w * 100.0).round(1)
+            active_df["weighted_contrib"] = (active_df["score"] * active_df["weight"] / denom_w).round(4)
             final_score = round(float(active_df["weighted_contrib"].sum()), 4)
 
             p_rows = []
@@ -101,15 +105,15 @@ def build_matrix(ctx: PipelineContext) -> dict[str, Any]:
                     "apis_active": int(len(grp)),
                     "pillar_score": pscore,
                     "pillar_signal": score_to_label(pscore),
-                    "pillar_weight_pct": round(pw / total_w * 100.0, 1),
+                    "pillar_weight_pct": round(pw / denom_w * 100.0, 1),
                 })
             pillar_df = pd.DataFrame(p_rows)
 
     p_vals = pillar_df["pillar_score"].to_numpy() if not pillar_df.empty else np.array([])
     has_conflict = (len(p_vals) >= 2) and (p_vals.max() >= 0.22) and (p_vals.min() <= -0.22)
-    if final_score >= 0.20 and not has_conflict:
+    if has_quant_pillar and final_score >= 0.20 and not has_conflict:
         allowed_mode, mode_cls = "TREND_LONG", "good"
-    elif final_score <= -0.20 and not has_conflict:
+    elif has_quant_pillar and final_score <= -0.20 and not has_conflict:
         allowed_mode, mode_cls = "TREND_SHORT", "bad"
     elif has_conflict:
         allowed_mode, mode_cls = "SELECTIVE / CONFLICT", "bad" if final_score < 0 else "good"
