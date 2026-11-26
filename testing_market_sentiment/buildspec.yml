@@ -1,0 +1,46 @@
+version: 0.2
+
+env:
+  shell: bash
+  variables:
+    TZ: "Asia/Kolkata"
+    S3_BUCKET_NAME: "sunil-trading-signals"
+    PIPELINE_ARGS: "--on 05 06 07 08 10 20 --off 01 02 03 04 13 18 19"
+  parameter-store:
+    OPENROUTER_API_KEY: "/market-sentiment/OPENROUTER_API_KEY"
+    FRED_API_KEY: "/market-sentiment/FRED_API_KEY"
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      - pip install --no-cache-dir -r testing_market_sentiment/requirements_aws.txt
+      - python -m playwright install chromium --with-deps
+  build:
+    commands:
+      - python testing_market_sentiment/run_pipeline.py ${PIPELINE_ARGS}
+  post_build:
+    commands:
+      - |
+        set -eu
+        RUN_DATE=$(TZ=Asia/Kolkata date +%Y-%m-%d)
+        if [ -z "${S3_BUCKET_NAME:-}" ]; then echo "ERROR: S3_BUCKET_NAME not set"; exit 1; fi
+        ls -lh testing_market_sentiment/output/
+        PNG_COUNT=$(ls -1 testing_market_sentiment/output/sentiment_dashboard_*.png 2>/dev/null | wc -l)
+        if [ "${PNG_COUNT}" -lt 1 ]; then echo "ERROR: No dashboard PNG generated"; exit 1; fi
+        aws s3 sync testing_market_sentiment/output/ "s3://${S3_BUCKET_NAME}/market_sentiment/${RUN_DATE}/" \
+          --exclude "*" \
+          --include "sentiment_dashboard_*.png" \
+          --include "dashboard_latest.html" \
+          --include "sentiment_matrix_latest.json" \
+          --include "sectors10_sentiment_latest.csv" \
+          --include "nifty100_sentiment_latest.csv"
+        aws s3 sync testing_market_sentiment/output/ "s3://${S3_BUCKET_NAME}/market_sentiment/latest/" \
+          --exclude "*" \
+          --include "sentiment_dashboard_*.png" \
+          --include "dashboard_latest.html" \
+          --include "sentiment_matrix_latest.json" \
+          --include "sectors10_sentiment_latest.csv" \
+          --include "nifty100_sentiment_latest.csv"
+        echo "Uploaded sentiment outputs to s3://${S3_BUCKET_NAME}/market_sentiment/${RUN_DATE}/ and latest/"

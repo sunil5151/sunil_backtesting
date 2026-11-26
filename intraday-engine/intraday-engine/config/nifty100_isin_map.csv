@@ -1,0 +1,101 @@
+symbol,isin,bse_code,sector,sector_index,engine_symbol,company_name
+BAJAJ-AUTO,INE917I01010,,Auto,Nifty Auto,BAJAJ-AUTO,Bajaj Auto Ltd.
+BOSCHLTD,INE323A01026,,Auto,Nifty Auto,BOSCHLTD,Bosch Ltd.
+EICHERMOT,INE066A01021,,Auto,Nifty Auto,EICHERMOT,Eicher Motors Ltd.
+HYUNDAI,INE0V6F01027,,Auto,Nifty Auto,HYUNDAI,Hyundai Motor India Ltd.
+M&M,INE101A01026,,Auto,Nifty Auto,M&M,Mahindra & Mahindra Ltd.
+MARUTI,INE585B01010,,Auto,Nifty Auto,MARUTI,Maruti Suzuki India Ltd.
+MOTHERSON,INE775A01035,,Auto,Nifty Auto,MOTHERSON,Samvardhana Motherson International Ltd.
+TMPV,INE155A01022,,Auto,Nifty Auto,TMPV,Tata Motors Passenger Vehicles Ltd.
+TVSMOTOR,INE494B01023,,Auto,Nifty Auto,TVSMOTOR,TVS Motor Company Ltd.
+AXISBANK,INE238A01034,,Bank,Nifty Bank,AXISBANK,Axis Bank Ltd.
+BANKBARODA,INE028A01039,,Bank,Nifty Bank,BANKBARODA,Bank of Baroda
+CANBK,INE476A01022,,Bank,Nifty Bank,CANBK,Canara Bank
+HDFCBANK,INE040A01034,,Bank,Nifty Bank,HDFCBANK,HDFC Bank Ltd.
+ICICIBANK,INE090A01021,,Bank,Nifty Bank,ICICIBANK,ICICI Bank Ltd.
+KOTAKBANK,INE237A01036,,Bank,Nifty Bank,KOTAKBANK,Kotak Mahindra Bank Ltd.
+PNB,INE160A01022,,Bank,Nifty Bank,PNB,Punjab National Bank
+SBIN,INE062A01020,,Bank,Nifty Bank,SBIN,State Bank of India
+UNIONBANK,INE692A01016,,Bank,Nifty Bank,UNIONBANK,Union Bank of India
+ADANIENSOL,INE931S01010,,Energy,Nifty Energy,ADANIENSOL,Adani Energy Solutions Ltd.
+ADANIGREEN,INE364U01010,,Energy,Nifty Energy,ADANIGREEN,Adani Green Energy Ltd.
+ADANIPOWER,INE814H01029,,Energy,Nifty Energy,ADANIPOWER,Adani Power Ltd.
+BPCL,INE029A01011,,Energy,Nifty Energy,BPCL,Bharat Petroleum Corporation Ltd.
+COALINDIA,INE522F01014,,Energy,Nifty Energy,COALINDIA,Coal India Ltd.
+GAIL,INE129A01019,,Energy,Nifty Energy,GAIL,GAIL (India) Ltd.
+IOC,INE242A01010,,Energy,Nifty Energy,IOC,Indian Oil Corporation Ltd.
+NTPC,INE733E01010,,Energy,Nifty Energy,NTPC,NTPC Ltd.
+ONGC,INE213A01029,,Energy,Nifty Energy,ONGC,Oil & Natural Gas Corporation Ltd.
+POWERGRID,INE752E01010,,Energy,Nifty Energy,POWERGRID,Power Grid Corporation of India Ltd.
+RELIANCE,INE002A01018,,Energy,Nifty Energy,RELIANCE,Reliance Industries Ltd.
+TATAPOWER,INE245A01021,,Energy,Nifty Energy,TATAPOWER,Tata Power Co. Ltd.
+ASIANPAINT,INE021A01026,,FMCG,Nifty FMCG,ASIANPAINT,Asian Paints Ltd.
+BRITANNIA,INE216A01030,,FMCG,Nifty FMCG,BRITANNIA,Britannia Industries Ltd.
+DMART,INE192R01011,,FMCG,Nifty FMCG,DMART,Avenue Supermarts Ltd.
+ETERNAL,INE758T01015,,FMCG,Nifty FMCG,ETERNAL,Eternal Ltd.
+GODREJCP,INE102D01028,,FMCG,Nifty FMCG,GODREJCP,Godrej Consumer Products Ltd.
+HINDUNILVR,INE030A01027,,FMCG,Nifty FMCG,HINDUNILVR,Hindustan Unilever Ltd.
+ITC,INE154A01025,,FMCG,Nifty FMCG,ITC,ITC Ltd.
+NESTLEIND,INE239A01024,,FMCG,Nifty FMCG,NESTLEIND,Nestle India Ltd.
+TATACONSUM,INE192A01025,,FMCG,Nifty FMCG,TATACONSUM,Tata Consumer Products Ltd.
+TITAN,INE280A01028,,FMCG,Nifty FMCG,TITAN,Titan Company Ltd.
+TRENT,INE849A01020,,FMCG,Nifty FMCG,TRENT,Trent Ltd.
+VBL,INE200M01039,,FMCG,Nifty FMCG,VBL,Varun Beverages Ltd.
+BAJAJFINSV,INE918I01026,,FinServ,Nifty Financial Services,BAJAJFINSV,Bajaj Finserv Ltd.
+BAJAJHLDNG,INE118A01012,,FinServ,Nifty Financial Services,BAJAJHLDNG,Bajaj Holdings & Investment Ltd.
+BAJFINANCE,INE296A01032,,FinServ,Nifty Financial Services,BAJFINANCE,Bajaj Finance Ltd.
+BSE,INE118H01025,,FinServ,Nifty Financial Services,BSE,BSE Ltd.
+CHOLAFIN,INE121A01024,,FinServ,Nifty Financial Services,CHOLAFIN,Cholamandalam Investment and Finance Company Ltd.
+HDFCAMC,INE127D01025,,FinServ,Nifty Financial Services,HDFCAMC,HDFC Asset Management Company Ltd.
+HDFCLIFE,INE795G01014,,FinServ,Nifty Financial Services,HDFCLIFE,HDFC Life Insurance Company Ltd.
+IRFC,INE053F01010,,FinServ,Nifty Financial Services,IRFC,Indian Railway Finance Corporation Ltd.
+JIOFIN,INE758E01017,,FinServ,Nifty Financial Services,JIOFIN,Jio Financial Services Ltd.
+MUTHOOTFIN,INE414G01012,,FinServ,Nifty Financial Services,MUTHOOTFIN,Muthoot Finance Ltd.
+PFC,INE134E01011,,FinServ,Nifty Financial Services,PFC,Power Finance Corporation Ltd.
+SBILIFE,INE123W01016,,FinServ,Nifty Financial Services,SBILIFE,SBI Life Insurance Company Ltd.
+SHRIRAMFIN,INE721A01047,,FinServ,Nifty Financial Services,SHRIRAMFIN,Shriram Finance Ltd.
+TATACAP,INE976I01016,,FinServ,Nifty Financial Services,TATACAP,Tata Capital Ltd.
+HCLTECH,INE860A01027,,IT,Nifty IT,HCLTECH,HCL Technologies Ltd.
+INFY,INE009A01021,,IT,Nifty IT,INFY,Infosys Ltd.
+LTM,INE214T01019,,IT,Nifty IT,LTM,LTM Ltd.
+TCS,INE467B01029,,IT,Nifty IT,TCS,Tata Consultancy Services Ltd.
+TECHM,INE669C01036,,IT,Nifty IT,TECHM,Tech Mahindra Ltd.
+WIPRO,INE075A01022,,IT,Nifty IT,WIPRO,Wipro Ltd.
+ABB,INE117A01022,,Infra,Nifty Infrastructure,ABB,ABB India Ltd.
+ADANIPORTS,INE742F01042,,Infra,Nifty Infrastructure,ADANIPORTS,Adani Ports and Special Economic Zone Ltd.
+AMBUJACEM,INE079A01024,,Infra,Nifty Infrastructure,AMBUJACEM,Ambuja Cements Ltd.
+BEL,INE263A01024,,Infra,Nifty Infrastructure,BEL,Bharat Electronics Ltd.
+BHARTIARTL,INE397D01024,,Infra,Nifty Infrastructure,BHARTIARTL,Bharti Airtel Ltd.
+CGPOWER,INE067A01029,,Infra,Nifty Infrastructure,CGPOWER,CG Power and Industrial Solutions Ltd.
+CUMMINSIND,INE298A01020,,Infra,Nifty Infrastructure,CUMMINSIND,Cummins India Ltd.
+ENRIN,INE1NPP01017,,Infra,Nifty Infrastructure,ENRIN,Siemens Energy India Ltd.
+GRASIM,INE047A01021,,Infra,Nifty Infrastructure,GRASIM,Grasim Industries Ltd.
+HAL,INE066F01020,,Infra,Nifty Infrastructure,HAL,Hindustan Aeronautics Ltd.
+IDEA,INE669E01016,,Infra,Nifty Infrastructure,IDEA,Vodafone Idea Ltd.
+INDIGO,INE646L01027,,Infra,Nifty Infrastructure,INDIGO,InterGlobe Aviation Ltd.
+LT,INE018A01030,,Infra,Nifty Infrastructure,LT,Larsen & Toubro Ltd.
+MAZDOCK,INE249Z01020,,Infra,Nifty Infrastructure,MAZDOCK,Mazagoan Dock Shipbuilders Ltd.
+PIDILITIND,INE318A01026,,Infra,Nifty Infrastructure,PIDILITIND,Pidilite Industries Ltd.
+POLYCAB,INE455K01017,,Infra,Nifty Infrastructure,POLYCAB,Polycab India Ltd.
+POWERINDIA,INE07Y701011,,Infra,Nifty Infrastructure,POWERINDIA,Hitachi Energy India Ltd.
+SIEMENS,INE003A01024,,Infra,Nifty Infrastructure,SIEMENS,Siemens Ltd.
+SOLARINDS,INE343H01029,,Infra,Nifty Infrastructure,SOLARINDS,Solar Industries India Ltd.
+TMCV,INE1TAE01010,,Infra,Nifty Infrastructure,TMCV,Tata Motors Ltd.
+ULTRACEMCO,INE481G01011,,Infra,Nifty Infrastructure,ULTRACEMCO,UltraTech Cement Ltd.
+ADANIENT,INE423A01024,,Metal,Nifty Metal,ADANIENT,Adani Enterprises Ltd.
+HINDALCO,INE038A01020,,Metal,Nifty Metal,HINDALCO,Hindalco Industries Ltd.
+HINDZINC,INE267A01025,,Metal,Nifty Metal,HINDZINC,Hindustan Zinc Ltd.
+JINDALSTEL,INE749A01030,,Metal,Nifty Metal,JINDALSTEL,Jindal Steel Ltd.
+JSWSTEEL,INE019A01038,,Metal,Nifty Metal,JSWSTEEL,JSW Steel Ltd.
+TATASTEEL,INE081A01020,,Metal,Nifty Metal,TATASTEEL,Tata Steel Ltd.
+VAML,INE1CDF01017,,Metal,Nifty Metal,VAML,Vedanta Aluminium Metal Ltd.
+VEDL,INE205A01025,,Metal,Nifty Metal,VEDL,Vedanta Ltd.
+APOLLOHOSP,INE437A01024,,Pharma,Nifty Pharma,APOLLOHOSP,Apollo Hospitals Enterprise Ltd.
+CIPLA,INE059A01026,,Pharma,Nifty Pharma,CIPLA,Cipla Ltd.
+DIVISLAB,INE361B01024,,Pharma,Nifty Pharma,DIVISLAB,Divi's Laboratories Ltd.
+DRREDDY,INE089A01031,,Pharma,Nifty Pharma,DRREDDY,Dr. Reddy's Laboratories Ltd.
+MAXHEALTH,INE027H01010,,Pharma,Nifty Pharma,MAXHEALTH,Max Healthcare Institute Ltd.
+SUNPHARMA,INE044A01036,,Pharma,Nifty Pharma,SUNPHARMA,Sun Pharmaceutical Industries Ltd.
+TORNTPHARM,INE685A01028,,Pharma,Nifty Pharma,TORNTPHARM,Torrent Pharmaceuticals Ltd.
+ZYDUSLIFE,INE010B01027,,Pharma,Nifty Pharma,ZYDUSLIFE,Zydus Lifesciences Ltd.
+DLF,INE271C01023,,Realty,Nifty Realty,DLF,DLF Ltd.
