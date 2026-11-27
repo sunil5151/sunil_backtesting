@@ -29,6 +29,9 @@ def build_matrix(ctx: PipelineContext) -> dict[str, Any]:
                 "rs": r["sector_rs"],
                 "news": n_sc,
                 "ret_1d_pct": r["ret_1d_pct"],
+                "rsi_14": r.get("rsi_14", np.nan),
+                "atr_pct": r.get("atr_pct", np.nan),
+                "adx_14": r.get("adx_14", np.nan),
             })
     else:
         for sec in ctx.sector_index_map:
@@ -45,6 +48,9 @@ def build_matrix(ctx: PipelineContext) -> dict[str, Any]:
                 "rs": np.nan,
                 "news": n_sc,
                 "ret_1d_pct": avg_chg,
+                "rsi_14": np.nan,
+                "atr_pct": np.nan,
+                "adx_14": np.nan,
             })
 
     sec_out_df = pd.DataFrame(sec_records).sort_values("composite", ascending=False, na_position="last").reset_index(drop=True)
@@ -75,6 +81,9 @@ def build_matrix(ctx: PipelineContext) -> dict[str, Any]:
             "rvol_dlv": rv,
             "news": n_sc,
             "ret_1d_pct": ret_1d,
+            "rsi_14": eb.get("rsi_14", np.nan),
+            "atr_pct": eb.get("atr_pct", np.nan),
+            "adx_14": eb.get("adx_14", np.nan),
         })
 
     stk_out_df = pd.DataFrame(stk_records).sort_values("composite", ascending=False, na_position="last").reset_index(drop=True)

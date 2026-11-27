@@ -5,10 +5,14 @@
     "NIFTY_EXPIRY": "",
     "OPENROUTER_MODEL": "z-ai/glm-5.3-flash",
     "REQUEST_TIMEOUT_SEC": 12,
-    "EOD_LOOKBACK_DAYS": 5,
+    "EOD_LOOKBACK_DAYS": 60,
+    "USE_S3_EOD_CACHE": true,
+    "S3_CACHE_PREFIX": "market_sentiment/cache",
     "SHOW_API_AUDIT_TABLE": false,
     "SHOW_ALL_100_STOCKS": false,
-    "SAVE_OUTPUT_FILES": true,
+    "SAVE_OUTPUT_FILES": false,
+    "UPLOAD_OUTPUTS_TO_S3": true,
+    "S3_RUNS_PREFIX": "market_sentiment/test_runs",
     "SAVE_DASHBOARD_PNG": true
   },
   "modules": [
@@ -75,7 +79,7 @@
       "weight": 1.5,
       "feeds_into": ["16"],
       "requires_any": [],
-      "params": {"max_calendar_back": 15}
+      "params": {"max_calendar_back": 105}
     },
     {
       "tag": "06",

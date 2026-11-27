@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+import gzip
 import hashlib
+import io
 import os
 from pathlib import Path
 import re
@@ -49,6 +51,10 @@ ENV_KEY_NAMES: tuple[str, ...] = (
     "NEWSDATA_API_KEY",
     "MARKETAUX_API_KEY",
     "OPENROUTER_API_KEY",
+    "S3_BUCKET_NAME",
+    "S3_REGION",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
 )
 TEXT_FETCHER_TAGS: tuple[str, ...] = ("08", "10", "11", "12", "13")
 _GROWW_TOKEN_CACHE: dict[str, str] = {"token": "", "expiry": "", "key_sig": ""}
@@ -68,7 +74,12 @@ def load_env_keys(base_dir: Path = BASE_DIR) -> dict[str, str]:
                 if stripped and not stripped.startswith("#") and "=" in stripped:
                     k, v = stripped.split("=", 1)
                     os.environ[k.strip()] = v.strip().strip('"').strip("'")
-    return {k: os.getenv(k, "").strip() for k in ENV_KEY_NAMES}
+    keys = {k: os.getenv(k, "").strip() for k in ENV_KEY_NAMES}
+    if not keys["S3_BUCKET_NAME"]:
+        keys["S3_BUCKET_NAME"] = os.getenv("AWS_S3_BUCKET", "").strip()
+    if not keys["S3_REGION"]:
+        keys["S3_REGION"] = (os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "").strip()
+    return keys
 
 
 def load_universe(base_dir: Path = BASE_DIR) -> tuple[pd.DataFrame, list[str], dict[str, str]]:
@@ -306,3 +317,86 @@ def add_scored_entry(
     }
     ctx.scored_entries.append(row)
     return row
+
+
+def get_s3_client(ctx: PipelineContext) -> tuple[Any | None, str, str]:
+    """Return (boto3_s3_client, bucket, region) using .env keys locally or IAM role in AWS."""
+    bucket = (
+        ctx.api_keys.get("S3_BUCKET_NAME")
+        or os.getenv("S3_BUCKET_NAME")
+        or os.getenv("AWS_S3_BUCKET")
+        or ""
+    ).strip()
+    region = (
+        ctx.api_keys.get("S3_REGION")
+        or os.getenv("S3_REGION")
+        or os.getenv("AWS_REGION")
+        or os.getenv("AWS_DEFAULT_REGION")
+        or "ap-south-2"
+    ).strip()
+    if not bucket:
+        return None, "", region
+
+    import boto3
+
+    ak = (ctx.api_keys.get("AWS_ACCESS_KEY_ID") or os.getenv("AWS_ACCESS_KEY_ID") or "").strip()
+    sk = (ctx.api_keys.get("AWS_SECRET_ACCESS_KEY") or os.getenv("AWS_SECRET_ACCESS_KEY") or "").strip()
+    kwargs: dict[str, Any] = {"region_name": region}
+    if ak and sk:
+        kwargs["aws_access_key_id"] = ak
+        kwargs["aws_secret_access_key"] = sk
+    return boto3.client("s3", **kwargs), bucket, region
+
+
+def s3_read_csv_gz(ctx: PipelineContext, key: str) -> pd.DataFrame | None:
+    """Read a gzipped CSV from S3 directly into a pandas DataFrame in RAM."""
+    client, bucket, _ = get_s3_client(ctx)
+    if client is None or not bucket:
+        return None
+    from botocore.exceptions import ClientError
+
+    try:
+        obj = client.get_object(Bucket=bucket, Key=key)
+        raw_bytes = gzip.decompress(obj["Body"].read())
+        return pd.read_csv(io.BytesIO(raw_bytes))
+    except ClientError as exc:
+        code = str((exc.response or {}).get("Error", {}).get("Code", ""))
+        if code in ("NoSuchKey", "404", "NotFound"):
+            return None
+        raise
+
+
+def s3_write_csv_gz(ctx: PipelineContext, key: str, df: pd.DataFrame) -> bool:
+    """Compress a DataFrame to .csv.gz in RAM and upload directly to S3."""
+    client, bucket, _ = get_s3_client(ctx)
+    if client is None or not bucket:
+        return False
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb") as gz:
+        gz.write(df.to_csv(index=False).encode("utf-8"))
+    client.put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=buf.getvalue(),
+        ContentType="application/gzip",
+    )
+    return True
+
+
+def s3_put_bytes(
+    ctx: PipelineContext,
+    key: str,
+    data: bytes,
+    content_type: str = "application/octet-stream",
+) -> bool:
+    """Upload raw bytes (HTML, JSON, CSV, PNG) directly from RAM to S3."""
+    client, bucket, _ = get_s3_client(ctx)
+    if client is None or not bucket:
+        return False
+    client.put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=data,
+        ContentType=content_type,
+    )
+    return True

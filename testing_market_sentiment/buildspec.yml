@@ -5,6 +5,7 @@ env:
   variables:
     TZ: "Asia/Kolkata"
     S3_BUCKET_NAME: "sunil-trading-signals"
+    S3_REGION: "ap-south-2"
     PIPELINE_ARGS: "--on 05 06 07 08 10 20 --off 01 02 03 04 13 18 19"
   parameter-store:
     OPENROUTER_API_KEY: "/market-sentiment/OPENROUTER_API_KEY"
@@ -19,7 +20,7 @@ phases:
       - python -m playwright install chromium --with-deps
   build:
     commands:
-      - python testing_market_sentiment/run_pipeline.py ${PIPELINE_ARGS}
+      - python testing_market_sentiment/run_pipeline.py ${PIPELINE_ARGS} --save-local --no-s3-upload
   post_build:
     commands:
       - |

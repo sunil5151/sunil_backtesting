@@ -5,14 +5,16 @@ from datetime import datetime
 import html as _html
 import json
 import math
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any
 
 import pandas as pd
 
-from shared import IST, PipelineContext, clamp, score_to_label
+from shared import IST, PipelineContext, clamp, s3_put_bytes, score_to_label
 
 TAG = "22"
 NAME = "Output: HTML Dashboard + CSV/JSON/PNG Exporter"
@@ -26,6 +28,20 @@ def _num_html(val, is_pct: bool = False) -> str:
     cls = "pos" if v > 0.005 else ("neg" if v < -0.005 else "muted")
     txt = f"{v:+.2f}%" if is_pct else f"{v:+.2f}"
     return f'<span class="{cls}">{txt}</span>'
+
+
+def _rsi_html(val) -> str:
+    if val is None or pd.isna(val):
+        return '<span class="muted">NaN</span>'
+    v = float(val)
+    cls = "neg" if v >= 72.0 else ("pos" if v <= 28.0 else "muted")
+    return f'<span class="{cls}">{v:.1f}</span>'
+
+
+def _atr_html(val) -> str:
+    if val is None or pd.isna(val):
+        return '<span class="muted">NaN</span>'
+    return f'<span class="muted">{float(val):.2f}%</span>'
 
 
 def _bar_html(val) -> str:
@@ -89,8 +105,8 @@ def render_dashboard_html(ctx: PipelineContext) -> str:
         (
             f"<tr><td>{int(r['rank'])}</td><td><b>{_html.escape(str(r['sector']))}</b></td>"
             f"<td>{_bar_html(r['composite'])}</td><td class='num'>{_num_html(r['trend'])}</td>"
-            f"<td class='num'>{_num_html(r['rs'])}</td><td class='num'>{_num_html(r['news'])}</td>"
-            f"<td class='num'>{_num_html(r['ret_1d_pct'], is_pct=True)}</td></tr>"
+            f"<td class='num'>{_num_html(r['rs'])}</td><td class='num'>{_rsi_html(r.get('rsi_14'))}</td>"
+            f"<td class='num'>{_num_html(r['news'])}</td><td class='num'>{_num_html(r['ret_1d_pct'], is_pct=True)}</td></tr>"
         )
         for _, r in sec_out_df.iterrows()
     ]
@@ -106,6 +122,7 @@ def render_dashboard_html(ctx: PipelineContext) -> str:
             f"<td>{int(r['rank'])}</td><td><b>{sym_esc}</b></td><td class='muted'>{sec_esc}</td>"
             f"<td>{_bar_html(r['composite'])}</td><td class='num'>{_num_html(r['trend'])}</td>"
             f"<td class='num'>{_num_html(r['rs'])}</td><td class='num'>{_num_html(r['rvol_dlv'])}</td>"
+            f"<td class='num'>{_rsi_html(r.get('rsi_14'))}</td><td class='num'>{_atr_html(r.get('atr_pct'))}</td>"
             f"<td class='num'>{_num_html(r['news'])}</td><td class='num'>{_num_html(r['ret_1d_pct'], is_pct=True)}</td></tr>"
         )
 
@@ -216,7 +233,7 @@ def render_dashboard_html(ctx: PipelineContext) -> str:
           <div>
             <div class="sec-hdr"><span>TIER 2 — 10 NSE SECTORS ({len(sec_out_df)})</span></div>
             <table class="ms-tbl">
-              <thead><tr><th>#</th><th>Sector</th><th>Composite</th><th class="num">Trend</th><th class="num">RS</th><th class="num">News</th><th class="num">1D%</th></tr></thead>
+              <thead><tr><th>#</th><th>Sector</th><th>Composite</th><th class="num">Trend</th><th class="num">RS</th><th class="num">RSI</th><th class="num">News</th><th class="num">1D%</th></tr></thead>
               <tbody>{"".join(sec_tr_html)}</tbody>
             </table>
           </div>
@@ -246,7 +263,7 @@ def render_dashboard_html(ctx: PipelineContext) -> str:
             </div>
             <div class="stk-scroll">
               <table class="ms-tbl">
-                <thead><tr><th>#</th><th>Symbol</th><th>Sector</th><th>Composite</th><th class="num">Trend</th><th class="num">RS</th><th class="num">RVOL+Dlv</th><th class="num">News</th><th class="num">1D%</th></tr></thead>
+                <thead><tr><th>#</th><th>Symbol</th><th>Sector</th><th>Composite</th><th class="num">Trend</th><th class="num">RS</th><th class="num">RVOL+Dlv</th><th class="num">RSI</th><th class="num">ATR%</th><th class="num">News</th><th class="num">1D%</th></tr></thead>
                 <tbody>{"".join(stk_tr_html)}</tbody>
               </table>
             </div>
@@ -272,34 +289,44 @@ def render_dashboard_html(ctx: PipelineContext) -> str:
     """
 
 
+def _render_png_via_playwright(html_path: Path, png_path: Path) -> None:
+    pw_cmd = (
+        "from pathlib import Path; from playwright.sync_api import sync_playwright; "
+        f"u=Path({str(html_path.resolve())!r}).as_uri(); p={str(png_path.resolve())!r}; "
+        "pw=sync_playwright().start(); br=pw.chromium.launch(args=['--no-sandbox', '--disable-dev-shm-usage']); "
+        "pg=br.new_page(viewport={'width':1480,'height':960}, device_scale_factor=1.5); "
+        "pg.goto(u, wait_until='load'); pg.locator('#ms-dashboard').screenshot(path=p); "
+        "br.close(); pw.stop()"
+    )
+    subprocess.run([sys.executable, "-c", pw_cmd], check=True, capture_output=True, text=True, timeout=45)
+
+
 def run(ctx: PipelineContext, cfg: dict[str, Any]) -> dict[str, Any]:
     t0 = time.perf_counter()
     dashboard_html = render_dashboard_html(ctx)
     ctx.artifacts["dashboard_html"] = dashboard_html
 
+    save_local = bool(ctx.settings.get("SAVE_OUTPUT_FILES", False))
+    upload_s3 = bool(ctx.settings.get("UPLOAD_OUTPUTS_TO_S3", True))
+    want_png = bool(ctx.settings.get("SAVE_DASHBOARD_PNG", True))
     saved: dict[str, str] = {}
-    if ctx.settings.get("SAVE_OUTPUT_FILES", True):
-        out_dir = ctx.output_dir
-        out_dir.mkdir(parents=True, exist_ok=True)
+    s3_uploaded: list[str] = []
+
+    if save_local or upload_s3:
+        now_ist = datetime.now(IST)
+        day_tag = now_ist.strftime("%Y-%m-%d")
+        ts_tag = now_ist.strftime("%Y-%m-%d_%H-%M-%S")
         m = ctx.matrix
         sec_out_df: pd.DataFrame = m["sec_out_df"]
         stk_out_df: pd.DataFrame = m["stk_out_df"]
         active_df: pd.DataFrame = m["active_df"]
         pillar_df: pd.DataFrame = m["pillar_df"]
 
-        stk_p = out_dir / "nifty100_sentiment_latest.csv"
-        sec_p = out_dir / "sectors10_sentiment_latest.csv"
-        mat_p = out_dir / "sentiment_matrix_latest.csv"
-        js_p = out_dir / "sentiment_matrix_latest.json"
-        html_p = out_dir / "dashboard_latest.html"
-
-        stk_out_df.to_csv(stk_p, index=False)
-        sec_out_df.to_csv(sec_p, index=False)
-        active_df.to_csv(mat_p, index=False)
-        saved.update({"stocks_csv": str(stk_p), "sectors_csv": str(sec_p), "matrix_csv": str(mat_p)})
-
+        stk_csv_bytes = stk_out_df.to_csv(index=False).encode("utf-8")
+        sec_csv_bytes = sec_out_df.to_csv(index=False).encode("utf-8")
+        mat_csv_bytes = active_df.to_csv(index=False).encode("utf-8")
         payload = {
-            "generated_at_ist": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST"),
+            "generated_at_ist": now_ist.strftime("%Y-%m-%d %H:%M:%S IST"),
             "eod_as_of_date": ctx.eod_as_of_date,
             "allowed_mode": m["allowed_mode"],
             "final_score": m["final_score"],
@@ -309,35 +336,71 @@ def run(ctx: PipelineContext, cfg: dict[str, Any]) -> dict[str, Any]:
             "stocks_top15": _clean_records(stk_out_df.head(15)),
             "pillars": _clean_records(pillar_df),
         }
-        js_p.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        saved["matrix_json"] = str(js_p)
-
-        html_p.write_text(
+        json_bytes = json.dumps(payload, indent=2).encode("utf-8")
+        full_html_bytes = (
             "<!doctype html><html><head><meta charset='utf-8'></head>"
-            f"<body style='margin:0;padding:16px;background:#ffffff;'>{dashboard_html}</body></html>",
-            encoding="utf-8",
-        )
-        saved["html"] = str(html_p)
+            f"<body style='margin:0;padding:16px;background:#ffffff;'>{dashboard_html}</body></html>"
+        ).encode("utf-8")
+        png_bytes: bytes | None = None
 
-        if ctx.settings.get("SAVE_DASHBOARD_PNG", True):
+        if save_local:
+            out_dir = ctx.output_dir
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for key_name, fname, data in (
+                ("stocks_csv", "nifty100_sentiment_latest.csv", stk_csv_bytes),
+                ("sectors_csv", "sectors10_sentiment_latest.csv", sec_csv_bytes),
+                ("matrix_csv", "sentiment_matrix_latest.csv", mat_csv_bytes),
+                ("matrix_json", "sentiment_matrix_latest.json", json_bytes),
+                ("html", "dashboard_latest.html", full_html_bytes),
+            ):
+                p = out_dir / fname
+                p.write_bytes(data)
+                saved[key_name] = str(p)
+            if want_png:
+                try:
+                    png_p = out_dir / f"sentiment_dashboard_{ts_tag}.png"
+                    _render_png_via_playwright(out_dir / "dashboard_latest.html", png_p)
+                    png_bytes = png_p.read_bytes()
+                    saved["png"] = str(png_p)
+                    print(f"[PNG Saved] {png_p.resolve()}")
+                except Exception as exc:
+                    err_detail = getattr(exc, "stderr", "") or str(exc)
+                    print(f"[PNG Warning] Could not auto-save dashboard PNG: {type(exc).__name__}: {err_detail[:220]}")
+        elif want_png and upload_s3:
             try:
-                ts_tag = datetime.now(IST).strftime("%Y-%m-%d_%H-%M-%S")
-                png_p = out_dir / f"sentiment_dashboard_{ts_tag}.png"
-                pw_cmd = (
-                    "from pathlib import Path; from playwright.sync_api import sync_playwright; "
-                    f"u=Path({str(html_p.resolve())!r}).as_uri(); p={str(png_p.resolve())!r}; "
-                    "pw=sync_playwright().start(); br=pw.chromium.launch(args=['--no-sandbox', '--disable-dev-shm-usage']); "
-                    "pg=br.new_page(viewport={'width':1480,'height':960}, device_scale_factor=1.5); "
-                    "pg.goto(u, wait_until='load'); pg.locator('#ms-dashboard').screenshot(path=p); "
-                    "br.close(); pw.stop()"
-                )
-                subprocess.run([sys.executable, "-c", pw_cmd], check=True, capture_output=True, text=True, timeout=45)
-                saved["png"] = str(png_p)
-                print(f"[PNG Saved] {png_p.resolve()}")
+                with tempfile.TemporaryDirectory() as tmpd:
+                    tmp_dir = Path(tmpd)
+                    tmp_html = tmp_dir / "dashboard.html"
+                    tmp_png = tmp_dir / f"sentiment_dashboard_{ts_tag}.png"
+                    tmp_html.write_bytes(full_html_bytes)
+                    _render_png_via_playwright(tmp_html, tmp_png)
+                    png_bytes = tmp_png.read_bytes()
             except Exception as exc:
                 err_detail = getattr(exc, "stderr", "") or str(exc)
-                print(f"[PNG Warning] Could not auto-save dashboard PNG: {type(exc).__name__}: {err_detail[:220]}")
+                print(f"[PNG Warning] Could not render temp PNG for S3: {type(exc).__name__}: {err_detail[:220]}")
+
+        if upload_s3:
+            prefix = str(ctx.settings.get("S3_RUNS_PREFIX", "market_sentiment/test_runs")).strip("/")
+            base_key = f"{prefix}/{day_tag}/{ts_tag}"
+            uploads = [
+                (f"{base_key}/nifty100_sentiment_{ts_tag}.csv", stk_csv_bytes, "text/csv; charset=utf-8"),
+                (f"{base_key}/sectors10_sentiment_{ts_tag}.csv", sec_csv_bytes, "text/csv; charset=utf-8"),
+                (f"{base_key}/sentiment_matrix_{ts_tag}.csv", mat_csv_bytes, "text/csv; charset=utf-8"),
+                (f"{base_key}/sentiment_matrix_{ts_tag}.json", json_bytes, "application/json"),
+                (f"{base_key}/dashboard_{ts_tag}.html", full_html_bytes, "text/html; charset=utf-8"),
+            ]
+            if png_bytes is not None:
+                uploads.append((f"{base_key}/sentiment_dashboard_{ts_tag}.png", png_bytes, "image/png"))
+            try:
+                for s3_key, body, ctype in uploads:
+                    if s3_put_bytes(ctx, s3_key, body, content_type=ctype):
+                        s3_uploaded.append(s3_key)
+                if s3_uploaded:
+                    print(f"[S3 Uploaded] {len(s3_uploaded)} files -> {base_key}/")
+            except Exception as exc:
+                print(f"[S3 Warning] Upload skipped/failed: {type(exc).__name__}: {exc}")
 
     ctx.artifacts["saved"] = saved
+    ctx.artifacts["s3_uploaded"] = s3_uploaded
     ms = (time.perf_counter() - t0) * 1000.0
-    return {"status": "OK", "summary": f"Rendered dashboard & saved {len(saved)} output files.", "latency_ms": ms}
+    return {"status": "OK", "summary": f"Rendered dashboard (local={len(saved)}, s3={len(s3_uploaded)}).", "latency_ms": ms}

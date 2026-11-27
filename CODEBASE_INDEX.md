@@ -1,6 +1,6 @@
 # Codebase Index — `sunil_backtesting`
 
-> Auto-generated on **2026-11-26 22:57 IST** by `scripts/daily_health_check.py`. Do not hand-edit.
+> Auto-generated on **2026-11-27 10:33 IST** by `scripts/daily_health_check.py`. Do not hand-edit.
 
 ## 1. Project Entry Points & Layout
 

@@ -106,3 +106,13 @@
 - **Change:** Flipped `"enabled"` from `false` to `true` for modules `05` through `12` in `testing_market_sentiment/registry.json`.
 - **Result/Error:** Verified `05`–`12` all `True`; `pytest testing_market_sentiment/test_pipeline.py -q` passed (`5 passed`).
 - **Next:** Run `run_pipeline.py` or trigger AWS CodeBuild if deploying live.
+
+## 2026-11-27 — S3 RAM-Only 60d Cache (Module 05) & Quant Indicators (Module 16)
+- **Change:** Added `boto3` RAM-only `.csv.gz` S3 cache helpers (`shared.py`, `requirements_aws.txt`, `buildspec.yml`, `registry.json`), upgraded `m05_fetch_nse_eod.py` (60d OHLCV+FII cache, 0 local disk), upgraded `m16_math_nse_eod_factors.py` (`EMA-20/50`, `MACD`, `RSI-14` guard, `ATR%`, `ADX-14`, 20d `RVOL`/Deliv, FII 1D/5D), exposed `RSI`/`ATR%` in `m21`/`m22` + `--no-save` in `run_pipeline.py`, and added tests in `test_pipeline.py`.
+- **Result/Error:** `pytest testing_market_sentiment/test_pipeline.py -q` (`7 passed in 2.61s`); live seed uploaded `154.5 KiB` (`60d`: `2026-08-28..2026-11-26`) to S3 (`35.9s`), repeat run hit cache (`+new=0`, `4.05s`) with `0` local files; `daily_health_check.py` (`68 files | 0 syntax errors`).
+- **Next:** Commit & push/sync updated `testing_market_sentiment/` source to AWS CodeBuild S3 source when ready so the `08:45 IST` cloud job uses the new 60-day indicators.
+
+## 2026-11-27 — Zero-Disk Timestamped S3 Output Upload (`test_runs/`)
+- **Change:** Added `s3_put_bytes` (`shared.py`), updated `m22_output_dashboard.py` to render PNG via temporary memory-only lifecycle and upload all 6 timestamped files (`PNG/HTML/JSON/3 CSVs`) directly to `market_sentiment/test_runs/YYYY-MM-DD/YYYY-MM-DD_HH-MM-SS/`, set `SAVE_OUTPUT_FILES=false` + `UPLOAD_OUTPUTS_TO_S3=true` in `registry.json`, added `--save-local`/`--no-s3-upload` in `run_pipeline.py` & `buildspec.yml`, and added `test_m22_direct_s3_upload_zero_local_files` in `test_pipeline.py`.
+- **Result/Error:** `pytest testing_market_sentiment/test_pipeline.py -q` (`8 passed in 3.80s`); live run uploaded 6 files to `s3://sunil-trading-signals/market_sentiment/test_runs/2026-11-27/2026-11-27_10-33-09/` (`local=0, s3=6`); `git status` clean in `output/`; `daily_health_check.py` OK (`68 files | 0 syntax errors`).
+- **Next:** Delete test runs anytime from `s3://sunil-trading-signals/market_sentiment/test_runs/` and sync updated code to AWS CodeBuild (`market-sentiment-0845`) when ready.

@@ -125,6 +125,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--off", nargs="*", default=[], help="Module tags to disable (e.g. --off 06 07)")
     parser.add_argument("--save", action="store_true", help="Persist --on/--off changes into registry.json")
     parser.add_argument("--no-png", action="store_true", help="Skip Playwright PNG export")
+    parser.add_argument("--no-save", action="store_true", help="Skip saving local output files to disk")
+    parser.add_argument("--save-local", action="store_true", help="Save output files locally into output/")
+    parser.add_argument("--no-s3-upload", action="store_true", help="Skip direct S3 upload of timestamped run outputs")
     parser.add_argument("--show-audit", action="store_true", help="Include Section 1 module audit table")
     args = parser.parse_args(argv)
 
@@ -151,6 +154,12 @@ def main(argv: list[str] | None = None) -> int:
     settings_overrides: dict[str, Any] = {}
     if args.no_png:
         settings_overrides["SAVE_DASHBOARD_PNG"] = False
+    if args.save_local:
+        settings_overrides["SAVE_OUTPUT_FILES"] = True
+    if args.no_save:
+        settings_overrides["SAVE_OUTPUT_FILES"] = False
+    if args.no_s3_upload:
+        settings_overrides["UPLOAD_OUTPUTS_TO_S3"] = False
     if args.show_audit:
         settings_overrides["SHOW_API_AUDIT_TABLE"] = True
 
