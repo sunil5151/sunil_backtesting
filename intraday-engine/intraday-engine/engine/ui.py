@@ -124,6 +124,17 @@ def make_server(cfg, controller, log):
                 )
             if url.path == "/api/socket/info":
                 return self._json(200, controller.get_socket_info())
+            if url.path == "/api/context/snapshots":
+                return self._json(200, controller.get_snapshots())
+            if url.path == "/api/context/file":
+                q = parse_qs(url.query)
+                day = (q.get("day") or [""])[0]
+                fname = (q.get("file") or [""])[0]
+                raw, ctype = controller.get_snapshot_file(day, fname)
+                if raw is None:
+                    return self._json(404, {"ok": False, "message": "Snapshot file not found."})
+                extra = {"Content-Disposition": f'attachment; filename="{fname}"'} if (q.get("download") or ["0"])[0] == "1" else None
+                return self._send(200, raw, ctype, extra=extra)
             self._json(404, {"ok": False, "message": "Not found."})
 
         def do_POST(self):
@@ -180,6 +191,16 @@ def make_server(cfg, controller, log):
                     file_rel_path=body.get("file"),
                     api_key=body.get("api_key"),
                     model=body.get("model"),
+                )
+                return self._json(200, res)
+            elif url.path == "/api/context/init":
+                done, msg = controller.request_context_init(body.get("day"))
+            elif url.path == "/api/context/snapshot":
+                port = self.server.server_port
+                res = controller.request_snapshot(
+                    label=str(body.get("label") or "manual"),
+                    note=str(body.get("note") or ""),
+                    ui_url=f"http://127.0.0.1:{port}/",
                 )
                 return self._json(200, res)
             else:

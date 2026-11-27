@@ -155,6 +155,14 @@
                                 border: 1px solid var(--line); background: var(--card); color: var(--ink); }
   .chipbtn { padding: 4px 10px; font-size: 12px; border-radius: 999px; background: var(--grey-bg); border: 1px solid var(--line); color: var(--ink); cursor: pointer; }
   .chipbtn.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+  .qsteps { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .qstep { font-size: 12px; padding: 4px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--grey-bg); color: var(--muted); }
+  .qstep.ok { border-color: var(--green); background: var(--green-bg); color: var(--green); }
+  .qstep.running { border-color: var(--amber); background: var(--amber-bg); color: var(--amber); font-weight: 700; }
+  .qstep.failed { border-color: var(--red); background: var(--red-bg); color: var(--red); }
+  .scorebar { display: inline-block; width: 66px; height: 7px; border-radius: 999px; background: var(--grey-bg); overflow: hidden; vertical-align: middle; margin-left: 6px; }
+  .scorefill { height: 100%; }
+  .snapimg { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -170,6 +178,9 @@
     </label>
     <button id="btnStart" class="start">START</button>
     <button id="btnStop" class="stop">STOP</button>
+    <button id="btnInitDay" class="start" style="background:var(--blue);border-color:var(--blue)" title="Initialize Day: Run 3-Tier NSE Quant Context (Steps 1A-3) + OpenAlgo Check + Daily Levels">1. Initialize Day</button>
+    <button id="btnSnapPhoto" style="border-color:var(--amber);font-weight:700" title="Capture &amp; Store Full Dashboard Photo (.png) + State (.json) for Analysis">2. Save Snapshot Photo</button>
+    <button id="btnPhotos" class="mini" title="Browse &amp; Download Saved Daily Snapshot Photos">Saved Photos</button>
     <button id="btnDryrun" title="Choose Date & Time Window to simulate the strategy on historical 5m bars (no real orders)">Dry Run (Pick Date/Time)</button>
     <button id="btnStrategy" title="Manage Strategy Socket: Plug, Unplug, Upload, Qualify & AI Verify">Strategy &amp; Socket</button>
     <button id="btnS3" title="Open S3 Bucket folders and consolidated scan analysis">S3 Cloud Folder</button>
@@ -182,6 +193,21 @@
   <div id="dryrunBanner"></div>
 
   <div class="grid">
+    <section class="card" id="quantCard">
+      <h2>
+        3-Tier NSE Market Context &amp; Daily Pipeline Status
+        <span class="grow"></span>
+        <span id="quantAsOf" class="hint" style="margin:0;text-transform:none;letter-spacing:0"></span>
+        <span id="quantValBadge" class="tag">5-Yr Validation: Shadow Mode</span>
+      </h2>
+      <div id="quantSteps" class="qsteps"></div>
+      <div id="quantTier1"></div>
+      <div class="grid" style="margin-top:10px">
+        <div class="c5" style="min-width:0"><div id="quantTier2"></div></div>
+        <div class="c7" style="min-width:0"><div id="quantTier3"></div></div>
+      </div>
+    </section>
+
     <section class="card c7">
       <h2>Live Visibility &amp; Cloud Sync <span class="grow"></span><span id="visTag" class="tag"></span></h2>
       <div id="visMeters" class="meters"></div>
@@ -296,17 +322,30 @@
       <div id="stratBody" class="modal-b"></div>
     </div>
   </div>
+  <div id="snapModal" class="backdrop">
+    <div class="modal">
+      <div class="modal-h">
+        <b>Daily Snapshot Photos &amp; Review Archive</b>
+        <span class="grow"></span>
+        <button class="mini" id="snapClose">Close</button>
+      </div>
+      <div id="snapBody" class="modal-b"></div>
+    </div>
+  </div>
 </div>
 
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
 const IST = "Asia/Kolkata";
+const IS_SNAPSHOT_MODE = new URLSearchParams(location.search).get("snapshot_mode") === "1";
 let S = null, fetchedAt = 0, note = "";
 let sigDay = "ALL", sigFilter = "ALL", sigQuery = "", sigLimit = 250, reportTimelineOpen = false;
 let sigRemote = { key: "", version: -1, total: 0, items: [], loading: false };
 let sigRenderedKey = "";
 let socketData = null, socketTab = "socket", socketSelectedFile = "", socketFeedback = null;
+let quantStockQuery = "", quantShowAll = false, quantRenderedKey = "";
+let snapLastResult = null;
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -354,7 +393,9 @@ function renderOffline() {
   b.append(el("b", null, "The engine is not running, so this page is not updating."),
            el("span", null, "Double-click start_engine.bat in the engine folder. This page reconnects by itself."));
   fill($("banners"), [b]);
-  for (const id of ["btnStart", "btnStop", "btnCheck", "btnDryrun"]) $(id).disabled = true;
+  for (const id of ["btnStart", "btnStop", "btnCheck", "btnDryrun", "btnInitDay", "btnSnapPhoto"]) {
+    if ($(id)) $(id).disabled = true;
+  }
 }
 
 function render() {
@@ -369,6 +410,9 @@ function render() {
   $("btnStart").disabled = !!s.session || !!s.busy;
   $("btnStop").disabled = !s.session;
   $("btnCheck").disabled = !!s.busy;
+  if ($("btnInitDay")) $("btnInitDay").disabled = !!s.busy;
+  if ($("btnSnapPhoto")) $("btnSnapPhoto").disabled = false;
+  renderQuantContext(s.quant_context);
   const dr = s.dryrun || { enabled: false, can_run: false, running: false, summary: null };
   $("btnDryrun").style.display = dr.enabled ? "" : "none";
   $("btnDryrun").disabled = !dr.can_run;
@@ -1134,6 +1178,9 @@ function tick() {
 $("btnStart").onclick = () => act("/api/start");
 $("btnStop").onclick = () => act("/api/stop");
 $("btnCheck").onclick = () => act("/api/check");
+$("btnInitDay").onclick = () => act("/api/context/init");
+$("btnSnapPhoto").onclick = () => captureSnapshotAndOpen("manual", "");
+$("btnPhotos").onclick = () => openSnapshotModal(false);
 $("btnDryrun").onclick = openDryrunModal;
 $("btnStrategy").onclick = () => openStrategyModal("socket");
 $("btnS3").onclick = () => openS3Folder(null);
@@ -1143,10 +1190,268 @@ $("btnAct50").onclick = () => openS3Activity(50);
 $("drClose").onclick = () => $("dryrunModal").classList.remove("open");
 $("s3Close").onclick = () => $("s3Modal").classList.remove("open");
 $("stratClose").onclick = () => $("stratModal").classList.remove("open");
+$("snapClose").onclick = () => $("snapModal").classList.remove("open");
 $("s3Refresh").onclick = () => openS3Folder(s3CurDay);
 const saveAuto = () => { if ($("autoTime").value) act("/api/auto", { on: $("autoOn").checked, time: $("autoTime").value }); };
 $("autoOn").onchange = saveAuto;
 $("autoTime").onchange = saveAuto;
+
+function fmtScore(v) {
+  if (v == null || Number.isNaN(Number(v))) return "NaN";
+  const n = Number(v);
+  return (n >= 0 ? "+" : "") + n.toFixed(2);
+}
+
+function scoreBarNode(v) {
+  if (v == null || Number.isNaN(Number(v))) return el("span", "tag", "NaN");
+  const n = Math.max(-1, Math.min(1, Number(v)));
+  const wrap = el("span", null, fmtScore(n));
+  const bar = el("span", "scorebar");
+  const fillN = el("span", "scorefill");
+  fillN.style.display = "block";
+  fillN.style.width = `${Math.round(Math.abs(n) * 100)}%`;
+  fillN.style.background = n >= 0 ? "var(--green)" : "var(--red)";
+  bar.append(fillN);
+  wrap.append(bar);
+  return wrap;
+}
+
+function renderQuantContext(qb) {
+  if (IS_SNAPSHOT_MODE) {
+    ["dryrunModal", "s3Modal", "stratModal", "snapModal"].forEach(id => {
+      if ($(id)) $(id).classList.remove("open");
+    });
+  }
+  const st = (qb && qb.status) || {};
+  const ctx = (qb && qb.context) || null;
+  const val = (qb && qb.validation) || null;
+
+  const badge = $("quantValBadge");
+  if (val && val.phase2_unlocked) {
+    badge.textContent = `5-Yr Validated: ${val.gates_passed_count}/5 Gates (Phase 2 Active)`;
+    badge.className = "tag good";
+  } else if (val) {
+    badge.textContent = `5-Yr Validation: ${val.gates_passed_count}/5 Gates · ${val.trading_days_evaluated}d (Shadow Mode)`;
+    badge.className = "tag warn";
+  } else {
+    badge.textContent = "5-Yr Validation: Shadow Mode";
+    badge.className = "tag";
+  }
+
+  $("quantAsOf").textContent = ctx
+    ? `Context: ${ctx.context_date || "–"} (NSE EOD: ${ctx.eod_as_of_date || "–"})`
+    : (st.current_step || "Press '1. Initialize Day' to run morning context");
+
+  const stepsEl = $("quantSteps");
+  const steps = st.steps || [];
+  if (!steps.length) {
+    fill(stepsEl, [el("span", "qstep", "Pipeline ready — click 1. Initialize Day to fetch NSE EOD, Global Macro, News & 3-Tier Scores.")]);
+  } else {
+    fill(stepsEl, steps.map(sp => {
+      const cls = sp.status === "OK" ? "ok" : (sp.status === "RUNNING" ? "running" : (sp.status === "FAILED" ? "failed" : ""));
+      const dur = sp.duration_s != null ? ` (${sp.duration_s}s)` : "";
+      const chip = el("span", `qstep ${cls}`, `${sp.num}. ${sp.name}: ${sp.status}${dur}`);
+      if (sp.detail) chip.title = sp.detail;
+      return chip;
+    }));
+  }
+
+  const t1El = $("quantTier1");
+  const t2El = $("quantTier2");
+  const t3El = $("quantTier3");
+  if (!ctx || !ctx.tier1_market) {
+    fill(t1El, [el("p", "hint", "No 3-Tier Market Context loaded yet. Click '1. Initialize Day' at the top.")]);
+    fill(t2El, []); fill(t3El, []);
+    quantRenderedKey = "";
+    return;
+  }
+
+  const renderKey = `${ctx.context_date}|${ctx.eod_as_of_date}|${(ctx.tier1_market || {}).generated_at_ist}|${quantStockQuery}|${quantShowAll}`;
+  if (renderKey === quantRenderedKey) return;
+  quantRenderedKey = renderKey;
+
+  const t1 = ctx.tier1_market;
+  const modeCls = t1.allowed_mode === "TREND_LONG" ? "good" : (t1.allowed_mode === "TREND_SHORT" || t1.allowed_mode === "NO_TRADE_CHAOS" ? "bad" : "warn");
+  const t1Head = el("div", "statsbar");
+  const mkPill = (lbl, txt, cls) => {
+    const p = el("div", "statpill");
+    p.append(document.createTextNode(lbl + ": "), el("span", cls ? `tag ${cls}` : "", txt));
+    return p;
+  };
+  t1Head.append(
+    mkPill("Allowed Mode", t1.allowed_mode || "N/A", modeCls),
+    mkPill("Market Trend", `${fmtScore(t1.market_trend)} (${t1.trend_state || "CHOPPY"})`),
+    mkPill("Volatility", `${t1.volatility_regime || "NORMAL_VOL"} · VIX ${t1.india_vix ?? "NaN"}`),
+    mkPill("Flow & FX", fmtScore(t1.flow_fx_sentiment)),
+    mkPill("News (Unverified)", `${fmtScore(t1.market_news_score)} (${t1.news_status || "SKIPPED"})`),
+    mkPill("Composite", fmtScore(t1.composite_score)),
+  );
+  const briefBox = el("div", "minbox");
+  briefBox.append(el("b", null, "Morning Brief (Opinion / Unverified): "));
+  briefBox.append(el("span", null, (t1.market_summary || []).join(" • ") || "No summary generated."));
+  fill(t1El, [t1Head, briefBox]);
+
+  // Tier 2: 10 NSE Sectors
+  const secTitle = el("h2", null, `Tier 2 — 10 NSE Sectors (${(ctx.tier2_sectors || []).length})`);
+  const secTbl = el("table", "tbl");
+  secTbl.innerHTML = "<thead><tr><th>#</th><th>Sector</th><th>Composite</th><th class='num'>Trend</th><th class='num'>RS</th><th class='num'>News</th></tr></thead>";
+  const secBody = el("tbody");
+  (ctx.tier2_sectors || []).forEach(sec => {
+    const tr = el("tr");
+    const tdC = el("td"); tdC.append(scoreBarNode(sec.composite_score));
+    tr.append(
+      el("td", null, String(sec.rank || "")),
+      el("td", null, sec.sector || ""),
+      tdC,
+      el("td", "num", fmtScore(sec.sector_trend)),
+      el("td", "num", fmtScore(sec.sector_rs)),
+      el("td", "num", fmtScore(sec.news_score)),
+    );
+    secBody.append(tr);
+  });
+  secTbl.append(secBody);
+  fill(t2El, [secTitle, secTbl]);
+
+  // Tier 3: Nifty 100 Stocks
+  const allStocks = ctx.tier3_stocks || [];
+  const qUp = quantStockQuery.trim().toUpperCase();
+  let shownStocks = qUp
+    ? allStocks.filter(x => x.symbol.includes(qUp) || (x.sector || "").toUpperCase().includes(qUp))
+    : (quantShowAll ? allStocks : [...allStocks.slice(0, 10), ...allStocks.slice(-5)]);
+  if (!qUp && !quantShowAll && allStocks.length <= 15) shownStocks = allStocks;
+
+  const t3Hdr = el("div", "filterbar");
+  t3Hdr.style.margin = "0 0 6px";
+  t3Hdr.append(el("b", null, `Tier 3 — Nifty 100 (${shownStocks.length}/${allStocks.length})`));
+  const wasSearchFocused = document.activeElement && document.activeElement.id === "quantSearch";
+  const sInp = el("input"); sInp.id = "quantSearch"; sInp.placeholder = "Filter symbol or sector…"; sInp.value = quantStockQuery;
+  sInp.oninput = () => { quantStockQuery = sInp.value; renderQuantContext(S && S.quant_context); };
+  const tgBtn = el("button", "mini", quantShowAll ? "Top 10 + Bottom 5" : `Show All ${allStocks.length}`);
+  tgBtn.onclick = () => { quantShowAll = !quantShowAll; renderQuantContext(S && S.quant_context); };
+  t3Hdr.append(sInp, tgBtn);
+
+  const stBox = el("div", "scrollbox");
+  const stTbl = el("table", "tbl");
+  stTbl.innerHTML = "<thead><tr><th>#</th><th>Symbol</th><th>Sector</th><th>Composite</th><th class='num'>Trend</th><th class='num'>RS</th><th class='num'>RVOL+Dlv</th><th class='num'>News</th><th class='num'>1D%</th></tr></thead>";
+  const stBody = el("tbody");
+  shownStocks.forEach(stRow => {
+    const tr = el("tr");
+    const tdC = el("td"); tdC.append(scoreBarNode(stRow.composite_score));
+    const retTxt = stRow.ret_1d_pct == null ? "NaN" : `${stRow.ret_1d_pct >= 0 ? "+" : ""}${Number(stRow.ret_1d_pct).toFixed(2)}%`;
+    tr.append(
+      el("td", null, String(stRow.rank || "")),
+      el("td", null, stRow.symbol || ""),
+      el("td", null, stRow.sector || ""),
+      tdC,
+      el("td", "num", fmtScore(stRow.stock_trend)),
+      el("td", "num", fmtScore(stRow.stock_rs_vs_sector)),
+      el("td", "num", fmtScore(stRow.rvol_delivery)),
+      el("td", "num", fmtScore(stRow.news_score)),
+      el("td", "num", retTxt),
+    );
+    stBody.append(tr);
+  });
+  stTbl.append(stBody); stBox.append(stTbl);
+  fill(t3El, [t3Hdr, stBox]);
+  if (wasSearchFocused) {
+    sInp.focus();
+    sInp.setSelectionRange(sInp.value.length, sInp.value.length);
+  }
+}
+
+async function captureSnapshotAndOpen(label, noteText) {
+  const btn = $("btnSnapPhoto");
+  if (btn) { btn.disabled = true; btn.textContent = "Capturing Photo…"; }
+  try {
+    const res = await postJson("/api/context/snapshot", { label: label || "manual", note: noteText || "" });
+    snapLastResult = res;
+    if (!res.ok) note = res.message || "Snapshot failed.";
+    await load();
+    await openSnapshotModal(true);
+  } catch (e) {
+    note = "Snapshot capture failed.";
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "2. Save Snapshot Photo"; }
+  }
+}
+
+async function openSnapshotModal(showLatest) {
+  $("snapModal").classList.add("open");
+  const body = $("snapBody");
+  body.innerHTML = "<p class='hint'>Loading saved snapshot photos…</p>";
+  try {
+    const r = await fetch("/api/context/snapshots", { cache: "no-store" });
+    const data = await r.json();
+    body.innerHTML = "";
+
+    const bar = el("div", "formrow");
+    const fLbl = el("div", "field"); fLbl.append(el("label", null, "Snapshot Tag"));
+    const sel = document.createElement("select");
+    ["Morning_0850", "Intraday_Check", "PostMarket_Review", "manual"].forEach(k => {
+      const o = document.createElement("option"); o.value = k; o.textContent = k; sel.append(o);
+    });
+    fLbl.append(sel);
+    const fNote = el("div", "field"); fNote.style.flex = "1 1 240px";
+    fNote.append(el("label", null, "Analysis Note (optional)"));
+    const inpNote = el("input"); inpNote.placeholder = "e.g. Morning breadth strong, Bank leading…";
+    fNote.append(inpNote);
+    const capBtn = el("button", "start mini", "Capture & Save New Photo");
+    capBtn.onclick = () => captureSnapshotAndOpen(sel.value, inpNote.value);
+    bar.append(fLbl, fNote, capBtn);
+    body.append(bar);
+
+    const items = data.items || [];
+    const focusSnap = (showLatest && snapLastResult && snapLastResult.snapshot) ? snapLastResult.snapshot : items[0];
+    if (focusSnap) {
+      const imgUrl = `/api/context/file?day=${encodeURIComponent(focusSnap.day)}&file=${encodeURIComponent(focusSnap.png_file)}`;
+      const dlUrl = `${imgUrl}&download=1`;
+      const info = el("div", "minbox");
+      info.append(
+        el("b", null, `Latest Photo: ${focusSnap.day}/${focusSnap.png_file} `),
+        el("span", null, `(${focusSnap.captured_at_ist} · ${focusSnap.capture_method} · Mode: ${focusSnap.allowed_mode}) `),
+      );
+      const dlA = document.createElement("a");
+      dlA.href = dlUrl; dlA.textContent = "Download PNG"; dlA.style.marginLeft = "8px";
+      info.append(dlA);
+      body.append(info);
+      const img = document.createElement("img");
+      img.className = "snapimg"; img.src = imgUrl; img.alt = focusSnap.png_file;
+      body.append(img);
+    }
+
+    const histTitle = el("h2", null, `Stored Snapshot History (${items.length})`);
+    histTitle.style.marginTop = "14px";
+    body.append(histTitle);
+    if (!items.length) {
+      body.append(el("p", "hint", "No snapshot photos saved yet. Click '2. Save Snapshot Photo' above."));
+      return;
+    }
+    const tbl = el("table", "tbl");
+    tbl.innerHTML = "<thead><tr><th>Time</th><th>Tag</th><th>Mode</th><th>State</th><th>Note</th><th>Actions</th></tr></thead>";
+    const tb = el("tbody");
+    items.forEach(it => {
+      const tr = el("tr");
+      const u = `/api/context/file?day=${encodeURIComponent(it.day)}&file=${encodeURIComponent(it.png_file)}`;
+      const tdAct = el("td");
+      const vBtn = el("button", "mini", "Preview");
+      vBtn.onclick = () => { snapLastResult = { snapshot: it }; openSnapshotModal(true); };
+      const aDl = document.createElement("a"); aDl.href = u + "&download=1"; aDl.textContent = " PNG"; aDl.style.marginLeft = "6px";
+      tdAct.append(vBtn, aDl);
+      tr.append(
+        el("td", null, it.captured_at_ist || it.day),
+        el("td", null, it.label || "manual"),
+        el("td", null, it.allowed_mode || "N/A"),
+        el("td", null, it.engine_state || "idle"),
+        el("td", null, it.note || "–"),
+        tdAct,
+      );
+      tb.append(tr);
+    });
+    tbl.append(tb); body.append(tbl);
+  } catch (e) {
+    body.innerHTML = "<p class='hint'>Could not load snapshot gallery.</p>";
+  }
+}
 
 function cfgText(v) { return v || "Every 5m"; }
 

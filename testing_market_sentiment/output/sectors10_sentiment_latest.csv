@@ -1,0 +1,11 @@
+sector,composite,trend,rs,news,ret_1d_pct,rank
+FMCG,0.7,,,0.7,,1
+Bank,0.6,,,0.6,,2
+FinServ,0.6,,,0.6,,3
+Infra,0.5,,,0.5,,4
+IT,0.35,,,0.35,,5
+Pharma,0.35,,,0.35,,6
+Auto,0.25,,,0.25,,7
+Energy,-0.2,,,-0.2,,8
+Metal,-0.55,,,-0.55,,9
+Realty,,,,,,10

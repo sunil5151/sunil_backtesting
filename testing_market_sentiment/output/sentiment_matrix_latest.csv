@@ -1,0 +1,2 @@
+tag,source_tag,step_id,api_name,pillar,enabled,status,score,signal,weight,latency_ms,summary,metrics,norm_weight_pct,weighted_contrib
+20,POOL,[20] 14_openrouter_llm (z-ai/glm-5.3-flash),OpenRouter LLM (z-ai/glm-5.3-flash),"D. Filings, News & AI NLP",True,OK,0.5,BULLISH,1.2,29957.7,"Scored 9 sectors & 26 Nifty-100 stocks | Nifty and Sensex closed at nine-month highs after a broad rally (Nifty +420 pts,","{'sectors_scored': 9, 'stocks_scored': 26}",100.0,0.5

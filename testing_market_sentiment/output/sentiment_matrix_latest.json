@@ -1,0 +1,280 @@
+{
+  "generated_at_ist": "2026-11-26 02:16:15 IST",
+  "eod_as_of_date": "",
+  "allowed_mode": "TREND_LONG",
+  "final_score": 0.5,
+  "final_signal": "BULLISH",
+  "morning_brief": [
+    "Nifty and Sensex closed at nine-month highs after a broad rally (Nifty +420 pts, Sensex +1,400 pts); FII buying streak extends to 17 sessions with \u20b94,479 cr inflows.",
+    "Private banks and FMCG led gains: ICICI Bank hit a record high on JPMorgan top-pick call, HUL jumped over 6%, insurance counters rallied on IRDAI committee reports.",
+    "Global caution persists \u2014 Nasdaq fell 4% in the AI sell-off, hot US PCE fuels Fed-hike bets, while weak domestic breadth and monthly-expiry consolidation risk temper the bullish setup."
+  ],
+  "sectors": [
+    {
+      "sector": "FMCG",
+      "composite": 0.7,
+      "trend": null,
+      "rs": null,
+      "news": 0.7,
+      "ret_1d_pct": null,
+      "rank": 1
+    },
+    {
+      "sector": "Bank",
+      "composite": 0.6,
+      "trend": null,
+      "rs": null,
+      "news": 0.6,
+      "ret_1d_pct": null,
+      "rank": 2
+    },
+    {
+      "sector": "FinServ",
+      "composite": 0.6,
+      "trend": null,
+      "rs": null,
+      "news": 0.6,
+      "ret_1d_pct": null,
+      "rank": 3
+    },
+    {
+      "sector": "Infra",
+      "composite": 0.5,
+      "trend": null,
+      "rs": null,
+      "news": 0.5,
+      "ret_1d_pct": null,
+      "rank": 4
+    },
+    {
+      "sector": "IT",
+      "composite": 0.35,
+      "trend": null,
+      "rs": null,
+      "news": 0.35,
+      "ret_1d_pct": null,
+      "rank": 5
+    },
+    {
+      "sector": "Pharma",
+      "composite": 0.35,
+      "trend": null,
+      "rs": null,
+      "news": 0.35,
+      "ret_1d_pct": null,
+      "rank": 6
+    },
+    {
+      "sector": "Auto",
+      "composite": 0.25,
+      "trend": null,
+      "rs": null,
+      "news": 0.25,
+      "ret_1d_pct": null,
+      "rank": 7
+    },
+    {
+      "sector": "Energy",
+      "composite": -0.2,
+      "trend": null,
+      "rs": null,
+      "news": -0.2,
+      "ret_1d_pct": null,
+      "rank": 8
+    },
+    {
+      "sector": "Metal",
+      "composite": -0.55,
+      "trend": null,
+      "rs": null,
+      "news": -0.55,
+      "ret_1d_pct": null,
+      "rank": 9
+    },
+    {
+      "sector": "Realty",
+      "composite": null,
+      "trend": null,
+      "rs": null,
+      "news": null,
+      "ret_1d_pct": null,
+      "rank": 10
+    }
+  ],
+  "stocks_top15": [
+    {
+      "symbol": "ICICIBANK",
+      "sector": "Bank",
+      "composite": 0.7,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.7,
+      "ret_1d_pct": null,
+      "rank": 1
+    },
+    {
+      "symbol": "HINDUNILVR",
+      "sector": "FMCG",
+      "composite": 0.65,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.65,
+      "ret_1d_pct": null,
+      "rank": 2
+    },
+    {
+      "symbol": "HDFCLIFE",
+      "sector": "FinServ",
+      "composite": 0.6,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.6,
+      "ret_1d_pct": null,
+      "rank": 3
+    },
+    {
+      "symbol": "TATACONSUM",
+      "sector": "FMCG",
+      "composite": 0.55,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.55,
+      "ret_1d_pct": null,
+      "rank": 4
+    },
+    {
+      "symbol": "BAJAJFINSV",
+      "sector": "FinServ",
+      "composite": 0.55,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.55,
+      "ret_1d_pct": null,
+      "rank": 5
+    },
+    {
+      "symbol": "BAJFINANCE",
+      "sector": "FinServ",
+      "composite": 0.55,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.55,
+      "ret_1d_pct": null,
+      "rank": 6
+    },
+    {
+      "symbol": "INDIGO",
+      "sector": "Infra",
+      "composite": 0.55,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.55,
+      "ret_1d_pct": null,
+      "rank": 7
+    },
+    {
+      "symbol": "HDFCBANK",
+      "sector": "Bank",
+      "composite": 0.5,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.5,
+      "ret_1d_pct": null,
+      "rank": 8
+    },
+    {
+      "symbol": "NESTLEIND",
+      "sector": "FMCG",
+      "composite": 0.5,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.5,
+      "ret_1d_pct": null,
+      "rank": 9
+    },
+    {
+      "symbol": "LT",
+      "sector": "Infra",
+      "composite": 0.5,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.5,
+      "ret_1d_pct": null,
+      "rank": 10
+    },
+    {
+      "symbol": "TCS",
+      "sector": "IT",
+      "composite": 0.5,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.5,
+      "ret_1d_pct": null,
+      "rank": 11
+    },
+    {
+      "symbol": "CIPLA",
+      "sector": "Pharma",
+      "composite": 0.5,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.5,
+      "ret_1d_pct": null,
+      "rank": 12
+    },
+    {
+      "symbol": "TECHM",
+      "sector": "IT",
+      "composite": 0.45,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.45,
+      "ret_1d_pct": null,
+      "rank": 13
+    },
+    {
+      "symbol": "TRENT",
+      "sector": "FMCG",
+      "composite": 0.45,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.45,
+      "ret_1d_pct": null,
+      "rank": 14
+    },
+    {
+      "symbol": "ITC",
+      "sector": "FMCG",
+      "composite": 0.45,
+      "trend": null,
+      "rs": null,
+      "rvol_dlv": null,
+      "news": 0.45,
+      "ret_1d_pct": null,
+      "rank": 15
+    }
+  ],
+  "pillars": [
+    {
+      "pillar": "D. Filings, News & AI NLP",
+      "apis_active": 1,
+      "pillar_score": 0.5,
+      "pillar_signal": "BULLISH",
+      "pillar_weight_pct": 100.0
+    }
+  ]
+}

@@ -19,6 +19,13 @@ from engine.bars import (
     load_strategy_plug,
 )
 from engine.config import parse_hhmm
+from engine.context_bridge import (
+    get_snapshots_index,
+    load_quant_bundle,
+    read_snapshot_asset,
+    trigger_daily_init,
+    trigger_snapshot_capture,
+)
 from engine.dryrun import get_dryrun_options, run_dry_session
 from engine.dryrun_range import MAX_DRYRUN_RANGE_DAYS, parse_iso_date
 from engine.exits import evaluate_position_exit
@@ -162,6 +169,19 @@ class Controller:
         self.last_s3_key = ""
         self.last_s3_status = "Connected" if cfg.has_s3 else "Not configured"
         self.latest_stock_reasons = {}
+        self.quant_bundle = load_quant_bundle(cfg)
+
+    def request_context_init(self, day=None):
+        return trigger_daily_init(self, target_day=day)
+
+    def request_snapshot(self, label="manual", note="", ui_url=None):
+        return trigger_snapshot_capture(self, label=label, note=note, ui_url=ui_url)
+
+    def get_snapshots(self):
+        return get_snapshots_index(self.cfg)
+
+    def get_snapshot_file(self, day, filename):
+        return read_snapshot_asset(self.cfg, day, filename)
 
     def get_s3_index(self, day=None):
         return list_s3_scans(self.cfg, day)
@@ -1424,6 +1444,7 @@ class Controller:
                 "last_key": self.last_s3_key,
                 "last_status": self.last_s3_status,
             },
+            "quant_context": self.quant_bundle,
         }
 
 

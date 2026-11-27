@@ -19,6 +19,9 @@ DEFAULT_AI_MODEL = "GLM 5.3 Flash"
 OPENROUTER_MODEL_ALIASES = {
     "glm 5.3 flash": "z-ai/glm-5.3-flash",
     "glm-5.3-flash": "z-ai/glm-5.3-flash",
+    "gpt-4o-mini": "openai/gpt-4o-mini",
+    "gemini 2.5 flash": "google/gemini-2.5-flash",
+    "gemini-2.5-flash": "google/gemini-2.5-flash",
 }
 
 QUALIFICATION_CODE_SNIPPET = '''# Engine Qualification Test Harness (runs automatically on Upload / Plug / Verify)
@@ -219,6 +222,10 @@ def _make_synthetic_bars(mode: str) -> tuple[pd.DataFrame, Context]:
                     rows.append((94.9, 95.1, 93.6, 93.8, 3200.0))
                 elif mode == "CHOPPY":
                     rows.append((100.1, 101.4, 99.9, 101.2, 3200.0))
+                elif mode == "CHOPPY_FADE_SHORT":
+                    rows.append((98.85, 99.65, 98.55, 98.70, 3200.0))
+                elif mode == "CHOPPY_FADE_LONG":
+                    rows.append((98.15, 98.40, 97.35, 98.30, 3200.0))
                 else:  # LOW_VOL_REJECT
                     rows.append((100.1, 100.8, 99.9, 100.5, 250.0))
             else:
@@ -251,6 +258,24 @@ def _make_synthetic_bars(mode: str) -> tuple[pd.DataFrame, Context]:
             day_open=99.2, day_high=101.4, day_low=98.5,
             slot_volume_avg=1000.0, rvol=1.8, ltp=101.2, traded_today=False,
             atr_5m=0.80, raw_regime="CHOPPY", adx_14=14.0, sector_rs_pct=0.85,
+            open_positions_count=0, max_open_positions=3, available_capital=50000.0, bar_index=17,
+        )
+    elif mode == "CHOPPY_FADE_SHORT":
+        ctx = Context(
+            now=last_ts, regime="CHOPPY", sector="Metal", sector_rank=1, sector_bias=0,
+            pdh=100.9, pdl=95.0, pdc=99.0, vwap=96.80, atr=2.8,
+            day_open=98.5, day_high=99.65, day_low=98.10,
+            slot_volume_avg=1000.0, rvol=1.5, ltp=98.70, traded_today=False,
+            atr_5m=0.80, raw_regime="CHOPPY", adx_14=14.0, sector_rs_pct=0.10,
+            open_positions_count=0, max_open_positions=3, available_capital=50000.0, bar_index=17,
+        )
+    elif mode == "CHOPPY_FADE_LONG":
+        ctx = Context(
+            now=last_ts, regime="CHOPPY", sector="Metal", sector_rank=1, sector_bias=0,
+            pdh=100.9, pdl=95.0, pdc=99.0, vwap=100.20, atr=2.8,
+            day_open=98.5, day_high=98.92, day_low=97.35,
+            slot_volume_avg=1000.0, rvol=1.5, ltp=98.30, traded_today=False,
+            atr_5m=0.80, raw_regime="CHOPPY", adx_14=14.0, sector_rs_pct=-0.10,
             open_positions_count=0, max_open_positions=3, available_capital=50000.0, bar_index=17,
         )
     else:
@@ -441,34 +466,52 @@ def qualify_strategy_file(cfg, file_rel_path: str | None) -> dict:
         "why_failed": choppy_err,
     })
 
-    # 5. Trending Market Treatment Test (UP & DOWN + Low-Vol Reject)
+    # 5. Regime Signal Test (Trend vs Mean-Reversion)
     trend_err = ""
-    up_sig = down_sig = rej_sig = None
+    up_sig = down_sig = rej_sig = sample_sig = None
     up_out = down_out = rej_out = {}
+    sample_entry = 101.2
+    is_mr_only = allows_choppy and "TREND_UP" not in regimes_norm and "TREND_DOWN" not in regimes_norm
     try:
         up_sig, up_out = _run_case("TREND_UP")
         down_sig, down_out = _run_case("TREND_DOWN")
         rej_sig, rej_out = _run_case("LOW_VOL_REJECT")
-        c5_ok = (up_sig is not None or down_sig is not None)
-        if not c5_ok:
-            trend_err = f"Produced no signal on TREND_UP ({up_out.get('reason')}) or TREND_DOWN ({down_out.get('reason')})."
+        if is_mr_only:
+            fl_sig, fl_out = _run_case("CHOPPY_FADE_LONG")
+            fs_sig, fs_out = _run_case("CHOPPY_FADE_SHORT")
+            c5_ok = (up_sig is None and down_sig is None) and (fl_sig is not None or fs_sig is not None)
+            c5_act = f"FadeLong={'SIGNAL' if fl_sig else 'NONE'}, FadeShort={'SIGNAL' if fs_sig else 'NONE'}, TrendBlocked={up_sig is None and down_sig is None}"
+            c5_req = "Signal on failed ORH/ORL fade in CHOPPY and block TREND_UP/TREND_DOWN"
+            if not c5_ok:
+                trend_err = f"Mean-reversion check failed ({fl_out.get('reason')} / {fs_out.get('reason')})."
+            sample_sig = fl_sig or fs_sig
+            sample_entry = 98.30 if sample_sig is fl_sig else 98.70
+            up_out = fl_out if fl_sig else fs_out
+        else:
+            c5_ok = (up_sig is not None or down_sig is not None)
+            c5_act = f"TREND_UP={'SIGNAL ' + up_sig.side if up_sig else 'NONE'}, TREND_DOWN={'SIGNAL ' + down_sig.side if down_sig else 'NONE'}, LowVol={'REJECTED' if not rej_sig else 'SIGNAL'}"
+            c5_req = "Respond to TREND_UP / TREND_DOWN breakout & reject weak conditions"
+            if not c5_ok:
+                trend_err = f"Produced no signal on TREND_UP ({up_out.get('reason')}) or TREND_DOWN ({down_out.get('reason')})."
+            sample_sig = up_sig or down_sig
+            sample_entry = 101.2 if sample_sig is up_sig else 93.8
     except Exception as e:
         c5_ok = False
-        trend_err = f"Crashed on TRENDING bar: {type(e).__name__}: {e}"
+        c5_act = "ERROR"
+        c5_req = "Respond cleanly to synthetic regime bars"
+        trend_err = f"Crashed on synthetic bar: {type(e).__name__}: {e}"
     q_checks.append({
         "step": 5,
-        "name": "Trending Market Test (UP/DOWN)",
+        "name": "Mean-Reversion Fade Test" if is_mr_only else "Trending Market Test (UP/DOWN)",
         "passed": c5_ok,
-        "actual": f"TREND_UP={'SIGNAL ' + up_sig.side if up_sig else 'NONE'}, TREND_DOWN={'SIGNAL ' + down_sig.side if down_sig else 'NONE'}, LowVol={'REJECTED' if not rej_sig else 'SIGNAL'}",
-        "required": "Respond to TREND_UP / TREND_DOWN breakout & reject weak conditions",
+        "actual": c5_act,
+        "required": c5_req,
         "why_failed": trend_err,
     })
 
     # 6. Risk-to-Reward & Stop-Loss Check
-    sample_sig = up_sig or down_sig
     rr_ratio = None
     if sample_sig and sample_sig.stop_loss and sample_sig.stop_loss > 0:
-        sample_entry = 101.2 if sample_sig is up_sig else 93.8
         rr_info = compute_rr_metrics(sample_entry, sample_sig.stop_loss, sample_sig.target)
         rr_ratio = rr_info["rr_ratio"]
         c6_ok = rr_ratio is None or rr_ratio >= 1.0

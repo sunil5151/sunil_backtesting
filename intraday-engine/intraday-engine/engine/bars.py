@@ -58,6 +58,12 @@ class Context:
     max_open_positions: int = 3
     available_capital: float = 50000.0
     bar_index: int | None = None
+    allowed_mode: str = ""
+    market_context_score: float | None = None
+    sector_context_score: float | None = None
+    stock_context_score: float | None = None
+    news_score: float | None = None
+    validation_unlocked: bool = False
 
     def has_position(self, symbol: str) -> bool:
         return symbol in self._held_symbols

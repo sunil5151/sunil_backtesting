@@ -34,6 +34,14 @@ IMPORT_TO_PIP = {
     "openalgo": "openalgo",
     "pandas": "pandas",
     "numpy": "numpy",
+    "pandas_ta": "pandas-ta",
+    "PIL": "pillow",
+    "pyarrow": "pyarrow",
+    "scipy": "scipy",
+    "pydantic": "pydantic",
+    "requests": "requests",
+    "feedparser": "feedparser",
+    "playwright": "playwright",
 }
 
 
@@ -107,14 +115,14 @@ def _analyze_python_file(path: Path, group: str) -> FileStats:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".")[0]
-                if top not in stdlib and top not in {"engine", "core", "strategies"}:
+                if top not in stdlib and top not in {"engine", "core", "strategies", "context_engine"}:
                     stats.third_party_imports.add(top)
         elif isinstance(node, ast.ImportFrom) and node.module:
             top = node.module.split(".")[0]
-            if top not in stdlib and top not in {"engine", "core", "strategies"}:
+            if top not in stdlib and top not in {"engine", "core", "strategies", "context_engine"}:
                 stats.third_party_imports.add(top)
 
-    if group in {"engine", "strategies"}:
+    if group in {"engine", "strategies", "context_engine"}:
         if re.search(r"analyzer_?toggle\s*\(", raw, re.IGNORECASE):
             stats.safety_hits.append("Calls analyzer toggle (violates Paper-Only Rule 1)")
         if path.name != "oa.py" and re.search(r"\bopenalgo\.api\b|\bapi\s*\(\s*api_key", raw):
@@ -166,6 +174,7 @@ def _collect_all_files() -> list[FileStats]:
     items: list[FileStats] = []
     groups = [
         ("engine", APP_ROOT / "engine", {".py", ".html"}),
+        ("context_engine", APP_ROOT / "context_engine", {".py"}),
         ("strategies", APP_ROOT / "strategies", {".py"}),
         ("vendor/core", APP_ROOT / "vendor" / "core", {".py"}),
         ("vendor/ref", APP_ROOT / "vendor" / "reference_strategies", {".py", ".md"}),
@@ -186,7 +195,7 @@ def _collect_all_files() -> list[FileStats]:
 
 
 def _check_hygiene(files: list[FileStats], declared_reqs: set[str]) -> dict:
-    active_files = [f for f in files if f.group in {"engine", "strategies"}]
+    active_files = [f for f in files if f.group in {"engine", "strategies", "context_engine"}]
     syntax_errors = [f for f in files if f.syntax_error]
     safety_violations = [f for f in active_files if f.safety_hits]
 
@@ -274,6 +283,7 @@ def _render_index(files: list[FileStats], phases: list[tuple[str, str, str, str]
             lines.append(f"| `{short_name}` | {f.lines} | {cls_str} | {fn_count} | {f.docstring} |")
 
     add_section("3. Engine Modules (`engine/`)", "engine")
+    add_section("3B. Quant Context Engine (`context_engine/`)", "context_engine")
     add_section("4. Strategy Plug-ins (`strategies/`)", "strategies")
     add_section("5. Vendor Core (`vendor/core/` — read-only)", "vendor/core")
     add_section("6. Documentation & Reference (`docs/`, `vendor/reference_strategies/`)", "docs")
@@ -315,7 +325,7 @@ def _render_health_report(files: list[FileStats], info: dict, now_str: str) -> s
         "| Metric | Result | Target / Policy |",
         "|---|---|---|",
         f"| **Overall Status** | **{status_badge}** | Zero syntax/safety errors; keep modules modular |",
-        f"| **Active Modules (`engine/` + `strategies/`)** | {len(active)} files ({total_py_lines:,} Python lines) | Clean separation per `ARCHITECTURE_v2.md` |",
+        f"| **Active Modules (`engine/` + `strategies/` + `context_engine/`)** | {len(active)} files ({total_py_lines:,} Python lines) | Clean separation per `ARCHITECTURE_v2.md` |",
         f"| **AST Syntax Check** | {len(py_files) - len(info['syntax_errors'])}/{len(py_files)} Python files valid | 100% valid syntax |",
         f"| **Paper-Only & OpenAlgo Gateway Rules** | {len(info['safety_violations'])} violations | 0 violations (`BUILD.md` Rules 1 & 5) |",
         f"| **Bloated Files (`>{WARN_FILE_LINES}` lines)** | {len(crit_files)} critical (`>{CRITICAL_FILE_LINES}`L), {len(warn_files)} warning | Keep modules under {WARN_FILE_LINES} lines |",

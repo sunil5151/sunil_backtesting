@@ -237,7 +237,7 @@ def load_config() -> Config:
         s3_region=(os.getenv("S3_REGION") or os.getenv("AWS_REGION") or "ap-south-1").strip(),
         aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID", "").strip(),
         aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "").strip(),
-        openrouter_api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
+        openrouter_api_key=(os.getenv("OPENROUTER_API_KEY") or os.getenv("OPEN_ROUTER_API_KEY") or "").strip(),
         openrouter_model=(os.getenv("OPENROUTER_MODEL", "GLM 5.3 Flash").strip() or "GLM 5.3 Flash"),
         notes=notes,
     )
