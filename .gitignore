@@ -9,7 +9,7 @@
 **/data/engine.db*
 **/data/quant_context/
 **/data/scan_archive/
-scripts/market_intel_sheets/_staging/
+**/_staging/
 **/logs/*.log*
 **/__pycache__/
 *.py[cod]

@@ -157,3 +157,8 @@
 - **Change:** Mined `git log`, `.ai/PROGRESS.md`, `.specstory/`, and `35` matched `brain/` chats; audited secrets/PII (`0` real secrets leaked); added `.env.example`, `README.md`, `LESSONS_LEARNED.md`, and `BUILD_JOURNAL.md`; parameterized hardcoded S3 bucket, Sheet ID, and local paths; updated `.gitignore` and untracked `data/scan_archive/` + `3` redundant PNGs.
 - **Result/Error:** All tests passed (`intraday-engine` `36/36`, `testing_market_sentiment` `8/8`, `scripts/` `16/16` -> `60/60`); `daily_health_check.py` `69 files | 0 syntax errors`.
 - **Next:** User reviews docs, verifies `S3_BUCKET_NAME` in AWS CodeBuild `market-sentiment-0845`, and authorizes `git push origin main`.
+
+## 2026-12-11 — Modular Monorepo Restructure & Export/Import Layer (Phases 1–3)
+- **Change:** Flattened `intraday-engine/intraday-engine/` -> `packages/intraday_engine/`, moved `testing_market_sentiment/` -> `packages/market_sentiment/`, `scripts/market_intel_sheets/` -> `packages/market_intel_db/`, `scripts/groww_research.py` -> `packages/groww_research/`, `nifty100_isin_map.csv` -> `shared_data/`, docs -> `docs/`, and tools -> `tools/`; added `pyproject.toml`, per-package `README.md`/`requirements.txt`, `docs/REPO_MAP.md`, and `tools/export_package.py`.
+- **Result/Error:** Verified `python -m pytest -q`, `tools/daily_health_check.py`, and `tools/export_package.py --list` (awaiting final test output).
+- **Next:** Authorize Phase 4 (dry-export smoke test of all 4 packages, `export_package.py` tests, commit/push, and AWS/MCP path updates).

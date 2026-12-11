@@ -2,10 +2,10 @@
 
 ## Safety & Gateway Rules
 - **Paper / Analyze mode only:** Never disable OpenAlgo Analyze mode or call the analyzer toggle.
-- **Single OpenAlgo gateway:** Only `intraday-engine/intraday-engine/engine/oa.py` may call OpenAlgo REST/WebSocket/order APIs.
-- **Read-only vendor:** Never modify `intraday-engine/intraday-engine/vendor/`. Reuse `vendor/core/` helpers before writing new ones.
+- **Single OpenAlgo gateway:** Only `packages/intraday_engine/engine/oa.py` may call OpenAlgo REST/WebSocket/order APIs.
+- **Read-only vendor:** Never modify `packages/intraday_engine/vendor/`. Reuse `vendor/core/` helpers before writing new ones.
 - **Secrets:** Keep API keys in `.env` (gitignored); never log or print secrets in UI or reports.
-- **Token guard:** Never read `MACRO_DRYRUN_*.md`, `*.pdf`, or `intraday-engine/intraday-engine/data/scan_archive/` unless explicitly requested.
+- **Token guard:** Never read `MACRO_DRYRUN_*.md`, `*.pdf`, or `packages/intraday_engine/data/scan_archive/` unless explicitly requested.
 
 ## Backtest & Strategy Integrity
 - **Pure trading logic:** `regime.py`, `sector.py`, `scanner.py`, `portfolio.py`, `exits.py`, and `strategies/*.py` must remain pure (no network or disk I/O).
@@ -15,8 +15,10 @@
 
 ## Exact Run & Verification Commands
 - **Start engine (UI at `http://127.0.0.1:8800/`):**
-  - `intraday-engine\intraday-engine\start_engine.bat` or `cd intraday-engine\intraday-engine && python -m engine.app`
-- **Run unit tests:**
-  - `python -m pytest intraday-engine/intraday-engine/tests -q`
+  - `packages\intraday_engine\start_engine.bat` or `cd packages\intraday_engine && python -m engine.app`
+- **Run all unit tests:**
+  - `python -m pytest -q`
 - **Run codebase health check & index:**
-  - `run_health_check.bat` (or `python scripts/daily_health_check.py`)
+  - `tools\run_health_check.bat` (or `python tools/daily_health_check.py`)
+- **Export a standalone package:**
+  - `python tools/export_package.py <package> --out <dest_dir>`

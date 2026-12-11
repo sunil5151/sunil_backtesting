@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sunil-backtesting"
+version = "0.2.0"
+description = "Modular NSE quant research, paper intraday engine, AWS sentiment pipeline, Market Intel DB, and Groww MCP client."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+groww = [
+  "requests>=2.32.0",
+  "pyotp>=2.9.0",
+  "python-dotenv>=1.0",
+]
+intel = [
+  "requests>=2.32.0",
+  "python-dotenv>=1.0",
+]
+sentiment = [
+  "pandas>=2.2.0",
+  "numpy>=2.1.0",
+  "requests>=2.32.0",
+  "python-dotenv>=1.0.0",
+  "feedparser>=6.0.11",
+  "playwright>=1.49.0",
+  "boto3>=1.35.0",
+]
+engine = [
+  "openalgo==2.1.1",
+  "pandas>=2.3.0",
+  "numpy>=2.1.0",
+  "pyarrow>=19.0.0",
+  "scipy>=1.14.0",
+  "pydantic>=2.10.0",
+  "requests>=2.32.0",
+  "feedparser>=6.0.0",
+  "fpdf2>=2.7.0",
+  "pillow>=10.0.0",
+  "playwright>=1.48.0",
+  "PyYAML>=6.0",
+  "python-dotenv>=1.0",
+  "tzdata; platform_system == 'Windows'",
+]
+all = [
+  "sunil-backtesting[groww,intel,sentiment,engine]",
+]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["packages"]
+include = ["groww_research*", "market_intel_db*", "market_sentiment*", "intraday_engine*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["packages", "packages/intraday_engine", "packages/market_sentiment"]
+testpaths = ["packages"]

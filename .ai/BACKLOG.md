@@ -13,7 +13,8 @@
 - [DONE] DB Expansion Phase 4: Full cross-tab Data Quality Validation Gate & Coverage Report (`phase4_validate_db.py` -> `PASS`, `0` errors across all `7` live tabs).
 - [DONE] DB Expansion Phase 5: Built upgraded 2Y `sector_study_dashboard.html` (`432,220` bytes) with Volatility, Max Drawdown, ATR(14), Turnover, Weighted/Median RVOL, and `178`-stock scanner (`13/13` tests + `node --check` pass).
 - [DONE] GitHub Public-Release Audit & Packaging: Mined repo + chat mistakes into `LESSONS_LEARNED.md`, authored `README.md` & `BUILD_JOURNAL.md`, added `.env.example`, parameterized S3/Sheet/path literals, and untracked `scan_archive/` bloat.
-- [TODO] Verify `S3_BUCKET_NAME` project env var in AWS CodeBuild `market-sentiment-0845`, then push `main` and flip GitHub repo to public.
+- [DONE] Modular Restructure (Phases 1–3): Reorganized repo into `packages/{groww_research,market_intel_db,market_sentiment,intraday_engine}`, `shared_data/`, `docs/`, `tools/`, added `pyproject.toml`, per-package `README.md`/`requirements.txt`, `docs/REPO_MAP.md`, and `tools/export_package.py`.
+- [TODO] Phase 4 Restructure: Add unit tests + dry-export smoke test for `tools/export_package.py`, update AWS CodeBuild buildspec path + local `mcp_config.json`, then commit & push `main`.
 - [TODO] Re-authenticate Groww session in OpenAlgo Desktop (`http://127.0.0.1:5000`) so Steps 1–3 work alongside `intraday-engine/`.
 - [TODO] Decide & plan next phase: run 5-year NSE EOD backfill (`python -m context_engine.step4_validate_5yr --backfill-years 5`) to evaluate Gates 1–5 across `>= 1,000` trading days, and evaluate optional Groq news discovery design.
 - [IN_PROGRESS] Restart `start_engine.bat`, run 7-day Dry Run date range (from `09:15`), and commit new `context_engine/` + UI changes once reviewed.
