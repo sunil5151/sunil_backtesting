@@ -1,14 +1,14 @@
 # Codebase Health Report — `sunil_backtesting`
 
-> Generated on **2026-11-27 10:33 IST** | Mode: **Semi-Automatic** (Read-Only Scan — no application files modified)
+> Generated on **2026-12-11 16:56 IST** | Mode: **Semi-Automatic** (Read-Only Scan — no application files modified)
 
 ## 1. Executive Summary
 
 | Metric | Result | Target / Policy |
 |---|---|---|
 | **Overall Status** | **PASS WITH WARNINGS** | Zero syntax/safety errors; keep modules modular |
-| **Active Modules (`engine/` + `strategies/` + `context_engine/`)** | 43 files (15,154 Python lines) | Clean separation per `ARCHITECTURE_v2.md` |
-| **AST Syntax Check** | 58/58 Python files valid | 100% valid syntax |
+| **Active Modules (`engine/` + `strategies/` + `context_engine/`)** | 43 files (15,157 Python lines) | Clean separation per `ARCHITECTURE_v2.md` |
+| **AST Syntax Check** | 59/59 Python files valid | 100% valid syntax |
 | **Paper-Only & OpenAlgo Gateway Rules** | 0 violations | 0 violations (`BUILD.md` Rules 1 & 5) |
 | **Bloated Files (`>400` lines)** | 7 critical (`>700`L), 5 warning | Keep modules under 400 lines |
 | **Oversized Functions (`>80` lines)** | 26 functions | Split functions > 80 lines |
@@ -30,7 +30,7 @@
 | `CRITICAL` | `engine/socket_manager.py` | 766 | Separate qualification harness, OpenRouter verifier, and starter template strings |
 | `CRITICAL` | `strategies/pdh_breakout.py` | 765 | Refactor into smaller single-purpose helpers |
 | `WARN` | `engine/oa.py` | 582 | Extract the 11-step `run_connection_check` into dedicated check helpers |
-| `WARN` | `engine/macro_compiler.py` | 528 | Refactor into smaller single-purpose helpers |
+| `WARN` | `engine/macro_compiler.py` | 530 | Refactor into smaller single-purpose helpers |
 | `WARN` | `engine/bars.py` | 515 | Separate OHLCV bar builder from strategy context & RVOL evaluator |
 | `WARN` | `engine/macro_pdf.py` | 507 | Refactor into smaller single-purpose helpers |
 | `WARN` | `engine/store.py` | 417 | Split schema migrations from query/read/write repository methods |

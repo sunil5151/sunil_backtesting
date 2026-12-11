@@ -1,6 +1,8 @@
 # INDEX — `sunil_backtesting`
 
 ## Directory Tree (Key Paths)
+- `README.md` / `LESSONS_LEARNED.md` / `BUILD_JOURNAL.md` — Public GitHub overview, categorized mistake register, and chronological build story
+- `.env.example` — Sanitized root environment variable template (OpenAlgo, Groww, OpenRouter, FRED, AWS S3, Market Intel Sheets)
 - `GEMINI.md` — Project-specific trading, safety, and command rules
 - `BUILD.md` — Build phases and architecture constraints
 - `plan.md` — Portable Master Plan + integration notes (`OpenAlgo`, `:8800` UI, `14:55` square-off, SciPy validation)
@@ -8,6 +10,8 @@
 - `scripts/daily_health_check.py` — Health check & index generator (`run_health_check.bat`)
 - `scripts/groww_research.py` — Read-only Groww Trading API v1 research client, CLI, and Stdio MCP server (`auth-check`, `candles`, `quote`, `ltp`, `ohlc`, `option-chain`, `mcp`)
 - `scripts/test_groww_research.py` — Offline unit tests for `scripts/groww_research.py`
+- `scripts/market_intel_sheets/` — 7-tab Market Intelligence Google Sheets builder, 2Y ETL & dashboard (`core.py`, `fetchers.py`, `sync_sheets.py`, `phase1_sector_ohlc.py`, `phase2_sector_composition.py`, `phase3_stock_daily.py`, `phase4_validate_db.py`, `phase5_build_dashboard.py`, `dashboard_template.py`, `sector_study_dashboard.html`, `Code.gs`, `README.md`)
+- `scripts/test_market_intel_sheets.py` — Unit tests for `scripts/market_intel_sheets/` (`13` tests)
 - `testing_market_sentiment/market_sentiment_v1.ipynb` — Isolated step-by-step Market Sentiment API Lab & Matrix v1 notebook (plus `run_pipeline.py`, `buildspec.yml`, `requirements_aws.txt` for AWS CodeBuild)
 - `intraday-engine/intraday-engine/` — Main Python application root
   - `config/nifty100_isin_map.csv` — 100 Nifty 100 symbols mapped to ISIN, 10 NSE sectors, and engine symbols

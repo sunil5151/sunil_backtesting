@@ -1,6 +1,6 @@
 # Codebase Index — `sunil_backtesting`
 
-> Auto-generated on **2026-11-27 10:33 IST** by `scripts/daily_health_check.py`. Do not hand-edit.
+> Auto-generated on **2026-12-11 16:56 IST** by `scripts/daily_health_check.py`. Do not hand-edit.
 
 ## 1. Project Entry Points & Layout
 
@@ -33,10 +33,10 @@
 | `engine/exits.py` | 97 | - | 1 | Pure tick-level exit and +1R breakeven evaluation for open paper positions (Phase 4). |
 | `engine/feed.py` | 201 | Feed | 12 | Live price feed, NIFTY 5m price bars, stale-tick watchdog and multiquotes fallback. |
 | `engine/levels.py` | 191 | - | 5 | Universe clean-up, daily levels (PDH/PDL/PDC/ATR/20d avg), pre-filter and sector eligibility. |
-| `engine/macro_compiler.py` | 528 | - | 13 | Macro Dry-Run report data compilation (Micro 5m scans + activity log -> structured report dict). |
+| `engine/macro_compiler.py` | 530 | - | 13 | Macro Dry-Run report data compilation (Micro 5m scans + activity log -> structured report dict). |
 | `engine/macro_markdown.py` | 267 | - | 10 | GitHub-Flavored Markdown renderer for compiled Macro Dry-Run report data. |
 | `engine/macro_pdf.py` | 507 | MacroReportPDF | 17 | Visual A4 Giant PDF renderer for compiled Macro Dry-Run report data. |
-| `engine/macro_report.py` | 289 | - | 5 | Dual-format Giant Macro Dry-Run Report compiler & renderer (.md + .pdf). |
+| `engine/macro_report.py` | 290 | - | 5 | Dual-format Giant Macro Dry-Run Report compiler & renderer (.md + .pdf). |
 | `engine/oa.py` | 582 | OALink | 32 | OpenAlgo link. The ONLY module that talks to OpenAlgo (BUILD.md rule 5). |
 | `engine/orders.py` | 339 | OrderManager | 13 | Order queue, fill-price polling, broker reconcile and restart recovery (Phase 4). |
 | `engine/page.html` | 2434 | - | 0 | HTML file |
@@ -107,6 +107,7 @@
 | `scripts/daily_health_check.py` | 596 | FuncInfo, FileStats | 14 | Daily Codebase Health Check & Index Generator for sunil_backtesting. |
 | `scripts/groww_research.py` | 429 | GrowwAuthError, GrowwAPIError, GrowwResearchClient | 19 | Read-only Groww Trading API v1 research client, CLI, and Stdio MCP server. |
 | `scripts/test_groww_research.py` | 96 | GrowwResearchTests | 6 | Offline unit tests for scripts/groww_research.py. |
+| `scripts/test_market_intel_sheets.py` | 338 | - | 16 | Unit tests for Market Intelligence Google Sheets core logic. |
 
 ## 8. Key Data & Config Files
 

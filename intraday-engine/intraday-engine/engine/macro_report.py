@@ -13,6 +13,7 @@ in `INDEX.json` under `macro_report` and `macro_reports`.
 import argparse
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -200,7 +201,7 @@ def generate_and_save_macro_report(
         day=day,
         docs=docs,
         activity_items=activity_items,
-        bucket=cfg.s3_bucket or "sunil-trading-signals",
+        bucket=cfg.s3_bucket or os.getenv("S3_BUCKET_NAME", ""),
         region=cfg.s3_region or "ap-south-2",
         cross_day_note=cross_day_note,
         index_scans=index_scans,

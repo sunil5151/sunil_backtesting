@@ -1,5 +1,6 @@
 """Macro Dry-Run report data compilation (Micro 5m scans + activity log -> structured report dict)."""
 from collections import Counter
+import os
 from typing import Any
 
 
@@ -455,12 +456,13 @@ def compile_macro_data(
     day: str,
     docs: list[dict],
     activity_items: list[dict] | None = None,
-    bucket: str = "sunil-trading-signals",
+    bucket: str = "",
     region: str = "ap-south-2",
     cross_day_note: str = "",
     index_scans: list[dict] | None = None,
 ) -> dict[str, Any]:
     """Compile all 6 sections of Macro report data from Micro docs and activity log."""
+    bucket = bucket or os.getenv("S3_BUCKET_NAME", "")
     sorted_docs = sorted(docs, key=lambda d: d.get("bar_time", ""))
     if not sorted_docs:
         raise ValueError(f"No scan documents provided for {day}")

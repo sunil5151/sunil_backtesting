@@ -4,7 +4,7 @@ env:
   shell: bash
   variables:
     TZ: "Asia/Kolkata"
-    S3_BUCKET_NAME: "sunil-trading-signals"
+    S3_BUCKET_NAME: "your-s3-bucket-name"
     S3_REGION: "ap-south-2"
     PIPELINE_ARGS: "--on 05 06 07 08 10 20 --off 01 02 03 04 13 18 19"
   parameter-store:

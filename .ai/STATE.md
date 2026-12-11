@@ -1,11 +1,13 @@
 # STATE — `sunil_backtesting`
 
-- **Branch:** `main` (commit `e749a0c` + uncommitted `testing_market_sentiment/` S3 60d cache, Module 16 indicators, and zero-disk timestamped S3 test-run uploads).
-- **Active Goal:** Deployed and verified zero-EC2 AWS automation in `ap-south-2` (`market-sentiment-0845` + EventBridge `08:45 IST`) plus zero-disk laptop test runs uploading directly to `s3://sunil-trading-signals/market_sentiment/test_runs/`.
-- **Last Known Working State:** `testing_market_sentiment/test_pipeline.py` (`8 passed in 3.80s`); live zero-disk run uploaded 6 timestamped files (`370.3 KiB` PNG + HTML/JSON/3 CSVs) directly to `market_sentiment/test_runs/2026-11-27/2026-11-27_10-33-09/` (`local=0, s3=6`); 60d S3 cache (`154.5 KiB`) hit in `4.94s`; `daily_health_check.py` OK (`68 files | 0 syntax errors`).
-- **Build & Validation Status:** Phases 1–4 `done`; 3-Tier Quant Context & 2-Button UI `done` (Shadow Mode); `step4_validate_5yr --quick` -> `104` days, `2/5` gates passed (`phase2_unlocked: false`).
+- **Branch:** `main` (local GitHub-ready release commit prepared; verify AWS CodeBuild `S3_BUCKET_NAME` env var before pushing to `origin/main`).
+- **Active Goal:** Public GitHub release preparation complete (`README.md`, `LESSONS_LEARNED.md`, `BUILD_JOURNAL.md`, `.env.example`, PII parameterization, and scan-archive untracking).
+- **Last Known Working State:**
+  - `pytest`: `intraday-engine` `36 passed`, `testing_market_sentiment` `8 passed`, `scripts/` `16 passed` (`60/60` total).
+  - `scripts/daily_health_check.py`: `69 files scanned | 0 syntax errors | 0 missing requirements`.
+  - `Market Intelligence Database` (`7` tabs, `496` sessions, `87,565` `Stock_Daily` rows) + `sector_study_dashboard.html` (`432,220` bytes); Phase 4 Gate **`PASS`**.
+- **Build & Validation Status:** Phases 1–4 engine `done`; 3-Tier Quant Context `done` (Shadow Mode, `step4_validate_5yr --quick` `2/5` gates); public-release audit `done` (`0` real secrets in working tree or git history).
 - **Current Blockers / Warnings:**
-  - OpenAlgo Desktop (`127.0.0.1:5000`) internal Groww session expired (Steps 1–3 offline until re-login).
-  - Phase 2 live context gating stays locked (`Shadow Mode`) until 5-year backfill (`--backfill-years 5`) passes all 5 validation gates.
-  - `intraday-engine/config.yaml` still has `square_off: '15:15'` vs Groww `15:05` cut-off (untouched per user scope).
-- **Env / Config Notes:** Root `.env` holds `OPENALGO_API_KEY`, `GROWW_API_KEY`, `GROWW_ACCESS_SECRET`, `FRED_API_KEY`, `OPENROUTER_API_KEY`, `S3_*`, `AWS_*`; `registry.json` defaults to `SAVE_OUTPUT_FILES=false`, `UPLOAD_OUTPUTS_TO_S3=true`, while `buildspec.yml` passes `--save-local --no-s3-upload`.
+  - OpenAlgo Desktop (`127.0.0.1:5000`) & `scripts/groww_research.py` Groww sessions expired (`HTTP 403`).
+  - Verify `S3_BUCKET_NAME` is configured on AWS CodeBuild `market-sentiment-0845` before pushing `buildspec.yml` (`your-s3-bucket-name` default).
+- **Env / Config Notes:** Root `.env` (gitignored) holds real keys; `.env.example` documents all `15` required/optional env vars.
